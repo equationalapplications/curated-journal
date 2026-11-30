@@ -8,7 +8,7 @@ implementation on 2026-11-21. Automated verification passes (type check,
 lint, tests). The on-device checks under Verification are the user's to
 run and never block anything.
 Date: 2026-11-21
-Version cost: MINOR (9.2.0 → 9.3.0), JS-only, OTA-safe (Version cost)
+Version cost: MINOR (9.3.0 → 9.4.0, re-bumped after #131 took 9.3.0), JS-only, OTA-safe (Version cost)
 Closes: #127, #132
 Baseline: PR #125 at head `8f5f484` (lands before this; see Baseline)
 
@@ -1664,7 +1664,8 @@ On-device, the user's to run when they choose. They never block:
 
 ## Version cost
 
-MINOR, 9.2.0 → 9.3.0, in `package.json`, `app.json` and the
+MINOR, 9.3.0 → 9.4.0 (planned as 9.2.0 → 9.3.0; #131 merged first
+at 9.3.0, so this PR re-bumped on 2026-11-30), in `package.json`, `app.json` and the
 `package-lock.json` root. JS-only: no native module, no config plugin,
 no permission change. The PR touches `modelDownloadState.ts` not at all:
 the open-failure fix lives in the controller (Row writes and the failed-save rule). The runtime version derives from the MAJOR, so it
