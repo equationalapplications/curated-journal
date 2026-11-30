@@ -1224,5 +1224,95 @@ describe('modelHubMachine', () => {
       expect(api.resumeDownload).not.toHaveBeenCalled();
       actor.stop();
     });
+
+    it('a Pause after a cellular-declined resume really pauses the live download (downloading resets idlePause)', async () => {
+      // Regression guard for the downloading.entry reset: a decline leaves
+      // idlePause true behind it, and entry must clear it — without the reset a
+      // later Pause takes the idle-pause path and never pauses the live
+      // download the Resume started.
+      let net: 'wifi' | 'cellular' = 'cellular';
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        verifyDownload: jest.fn(() => false),
+        resumeDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: record });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      net = 'wifi';
+      actor.send({ type: 'RESUME' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'PAUSE' });
+      await waitFor(actor, (s) => s.matches('paused') && s.context.pauseState !== null, { timeout: 3000 });
+      expect(api.pauseDownload).toHaveBeenCalled();
+      expect(api.persistDownloadState).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'paused', pauseState: expect.objectContaining({ resumeData: 'rd' }) }),
+      );
+      actor.stop();
+    });
+
+    it('a cellular decline after a manual RESUME keeps the row paused, not abandoned', async () => {
+      // Regression guard for RESUME's continuation:true: a user Resume from a
+      // held pause must count as a continuation — dropping the assign sends the
+      // decline to selecting and silently abandons the download.
+      let net: 'wifi' | 'cellular' = 'wifi';
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        startDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'PAUSE' });
+      await waitFor(actor, (s) => s.matches('paused') && s.context.pauseState !== null, { timeout: 3000 });
+      net = 'cellular';
+      actor.send({ type: 'RESUME' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      await tick();
+      expect(api.persistDownloadState).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'paused', pauseState: expect.objectContaining({ resumeData: 'rd' }) }),
+      );
+      actor.stop();
+    });
+
+    it('a decline after failed.RETRY keeps it paused even when the continuation flag was reset', async () => {
+      // Regression guard for RETRY's continuation:true: reaching failed through
+      // a pauseTask error leaves continuation false (downloading.entry cleared
+      // it), so the assign on the RETRY branch is what makes a later decline
+      // keep the download instead of abandoning it.
+      let net: 'wifi' | 'cellular' = 'wifi';
+      let pauseAttempts = 0;
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        startDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+        resumeDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+        pauseDownload: jest.fn(() => {
+          pauseAttempts += 1;
+          return pauseAttempts === 1
+            ? Promise.resolve({ url: fastLight.hfUrl, fileUri: 'file:///f.gguf', isDirectory: false, resumeData: 'rd' })
+            : Promise.reject(new Error('pause failed'));
+        }),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'PAUSE' });
+      await waitFor(actor, (s) => s.matches('paused') && s.context.pauseState !== null, { timeout: 3000 });
+      actor.send({ type: 'RESUME' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'PAUSE' });
+      await waitFor(actor, (s) => s.matches('failed'), { timeout: 3000 });
+      expect(actor.getSnapshot().context.pauseState).toEqual(expect.objectContaining({ resumeData: 'rd' }));
+      net = 'cellular';
+      actor.send({ type: 'RETRY' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      actor.stop();
+    });
   });
 });

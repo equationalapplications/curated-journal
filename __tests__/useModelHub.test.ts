@@ -225,11 +225,19 @@ describe('createModelHubApi memory and orphan wiring', () => {
     warn.mockRestore();
   });
 
-  it('readDownloadModelId returns the row model, null for a cleared row, and rejects on a read failure', async () => {
+  it('readDownloadModelId returns only a paused row model, null for any other row, and rejects on a read failure', async () => {
+    // The import sweep spares this file only for a paused row — the only
+    // status that restores with resume data — matching
+    // deleteOrphanedModelFiles' guard. Any other status means the partial has
+    // no later Resume to serve, so it must not be spared.
     const store = makeStore();
     const api = createModelHubApi(store as never);
     store.get.mockResolvedValueOnce({ modelId: 'fast-light', status: 'paused', pauseState: null } as never);
     await expect(api.readDownloadModelId()).resolves.toBe('fast-light');
+    for (const status of ['downloading', 'failed', 'smoke-testing', 'smoke-failed'] as const) {
+      store.get.mockResolvedValueOnce({ modelId: 'fast-light', status, pauseState: null } as never);
+      await expect(api.readDownloadModelId()).resolves.toBeNull();
+    }
     store.get.mockResolvedValueOnce({ modelId: null, status: 'idle', pauseState: null } as never);
     await expect(api.readDownloadModelId()).resolves.toBeNull();
     store.get.mockRejectedValueOnce(new Error('db'));

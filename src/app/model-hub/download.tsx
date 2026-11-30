@@ -145,9 +145,9 @@ export default function ModelHubDownloadScreen() {
 
         {!downloadPhase ? null : pct === null ? (
           stateValue === 'downloading' ? (
-          <ThemedText type="small" themeColor="onSurfaceVar">
-            Starting download…
-          </ThemedText>
+            <ThemedText type="small" themeColor="onSurfaceVar">
+              Starting download…
+            </ThemedText>
           ) : null
         ) : (
           <ProgressBar value={pct / 100} />

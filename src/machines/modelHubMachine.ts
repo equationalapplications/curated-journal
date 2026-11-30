@@ -50,7 +50,7 @@ export type ModelHubApi = {
     pauseState: DownloadPauseStateRecord | null;
   }) => Promise<void>;
   clearDownloadState: () => Promise<void>;
-  /** The saved download row's model id, or null when there is none. May reject. */
+  /** The saved download row's model id when its status is `paused`, else null. May reject. */
   readDownloadModelId: () => Promise<CuratedModelId | null>;
   setModelPath: (model: CuratedModel) => Promise<void>;
   retireCurrentModel: () => Promise<RetireOutcome>;

@@ -128,7 +128,14 @@ export function createModelHubApi(store: Store): ModelHubApi {
     },
     persistDownloadState: (record) => store.set(record),
     clearDownloadState: () => store.clear(),
-    readDownloadModelId: async () => ((await store.get())?.modelId as CuratedModelId | null | undefined) ?? null,
+    // Paused rows only, matching deleteOrphanedModelFiles' guard above: a
+    // paused row is the only status that restores with resume data, so only
+    // its partial has a later Resume to serve. Any other status's partial is
+    // a true orphan for the import's sweep to free.
+    readDownloadModelId: async () => {
+      const row = await store.get();
+      return row?.status === 'paused' ? ((row.modelId as CuratedModelId | null | undefined) ?? null) : null;
+    },
     setModelPath: async (model) => {
       const file = new File(Paths.document, model.filename);
       const previousPath = await getModelPath();
@@ -199,7 +206,7 @@ type ModelHubContextValue = {
   displayName: string | null;
   /** Drops the saved download row (may reject). */
   clearDownloadState: () => Promise<void>;
-  /** The saved download row's model id, or null (may reject). */
+  /** The saved download row's model id when its status is `paused`, else null (may reject). */
   readDownloadModelId: () => Promise<CuratedModelId | null>;
 };
 

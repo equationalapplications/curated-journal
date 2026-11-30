@@ -12,7 +12,7 @@ A fresh model download goes through `confirmingNetwork` and shows the cellular p
 
 ## Evidence
 
-RED on `main` (9.2.0 plus the new tests, fix not applied), `__tests__/modelHubMachine.test.ts`: 3 failures. Restore on cellular never reaches `cellularConfirm` (goes straight to `downloading`); foreground resume on cellular never reaches `cellularConfirm`; and the restore path never calls `checkNetwork`. GREEN after the change: 54/54.
+RED on `main` (9.2.0 plus the new tests, fix not applied), `__tests__/modelHubMachine.test.ts`: 3 failures. Restore on cellular never reaches `cellularConfirm` (goes straight to `downloading`); foreground resume on cellular never reaches `cellularConfirm`; and the restore path never calls `checkNetwork`. GREEN after the change: 54/54 at the time; the file has since grown (78/78 at the 2026-11-30 review round, including the regression tests below).
 
 ## Owner ruling
 
@@ -42,7 +42,7 @@ RED on `main` (9.2.0 plus the new tests, fix not applied), `__tests__/modelHubMa
 - `AwaitingWifi` (`src/components/model-hub/awaiting-wifi.tsx`) is the shared "Connect to Wi-Fi" message and Try again (`CHECK_NETWORK`), used by both screens.
 - `download.tsx` shows "Checking your connection…" in `confirmingNetwork` and `AwaitingWifi` in `awaitingWifi`, and any transition INTO `selecting` (not the initial `selecting` of a restore mount) dismisses to `/model-hub`, where the error banner and list show.
 - Unchanged: `SELECT_MODEL`, restored-paused entry, smoke states.
-- `src/app/model-hub/import.tsx` (#124): the pre-copy orphan sweep keeps the saved download row's model file (`keepModelId` = the row's model, read through a new `readDownloadModelId` on `ModelHubApi`/`useModelHub`; an unreadable row skips the sweep). After a SUCCESSFUL import (row cleared, identity committed) a second sweep with `keepModelId: null` removes that now-abandoned partial. A failed copy or smoke test leaves the file and the row consistent. Why: `LEAVE_WAITING` lets a paused row with resume data reach custom import; if the sweep deleted its Android partial first and the import then failed, a later Resume would `RandomAccessFile.setLength(offset)` on the missing file, zero-filling the head, and the size-only `verifyDownload` would pass a corrupt file into the smoke test.
+- `src/app/model-hub/import.tsx` (#124): the pre-copy orphan sweep keeps the saved download row's model file (`keepModelId` = the row's model, read through a new `readDownloadModelId` on `ModelHubApi`/`useModelHub`; an unreadable row skips the sweep). `readDownloadModelId` returns the id only when the row status is `paused` — the only status that restores with resume data — matching the machine sweep's guard (review round 2): a `downloading`/`failed`/smoke-row partial has no later Resume to serve and is freed here instead. After a SUCCESSFUL import (row cleared, identity committed) a second sweep with `keepModelId: null` removes that now-abandoned partial. A failed copy or smoke test leaves the file and the row consistent. Why: `LEAVE_WAITING` lets a paused row with resume data reach custom import; if the sweep deleted its Android partial first and the import then failed, a later Resume would `RandomAccessFile.setLength(offset)` on the missing file, zero-filling the head, and the size-only `verifyDownload` would pass a corrupt file into the smoke test.
 - Sink guard (#124, the backstop for every path that can delete a kept partial while its `paused` row survives): `resumeDownload` in `src/services/modelDownloadService.ts`, on Android, requires the partial at `pauseState.fileUri` to exist with size >= the resume offset before `DownloadTask.fromSavable(...).resumeAsync()`. Android's `resumeData` is the partial's byte length as a decimal string (`destinationFile.length().toString()`), so it is parsed as an integer; an unparseable offset fails safe. Otherwise it deletes any short partial and falls back to a fresh download of the same url and destination, so the caller still gets a File. iOS is unchanged: its resume data references an OS-owned temp file, with no app-owned partial to check.
 - Sweep guard (#124): `createModelHubApi`'s `deleteOrphanedModelFiles` reads the store row (`store.get()`, which waits for queued writes) and also keeps the row's model (`alsoKeepModelId`); an unreadable row skips the sweep. This covers SELECT_MODEL's fire-and-forget `clearDownloadState` failing and `checkingExisting` then sweeping the kept partial. The row's model is spared only when the row status is `paused` (the only status that restores with resume data); a `failed` row is never restored, so its partial is not retained.
 - `import.tsx`: when the row read throws but the row clear then succeeds, the second sweep still runs (a keep-null sweep is safe once the row is gone).
@@ -61,6 +61,8 @@ RED on `main` (9.2.0 plus the new tests, fix not applied), `__tests__/modelHubMa
 
 Added for the review round: foreground decline stays paused with resume data and Resume on cellular re-asks; Resume on Wi-Fi proceeds silently; fresh-download cancel still goes to `selecting`; restore decline persists the paused row; APP_BACKGROUND during the check and on the cellular prompt re-pauses and the next foreground re-checks; offline restore exits via `LEAVE_WAITING` and reaches custom import. UI: Choose another model sends `LEAVE_WAITING`; "Starting download…" only in `downloading`.
 
+Added for review round 2 (2026-11-30), each a regression guard proven by mutation (the guarded token was removed and the test failed): a Pause after a cellular-declined resume calls `pauseDownload` (the `downloading.entry` `idlePause: false` reset); a cellular decline after a manual `RESUME` lands in `paused`, not `selecting` (RESUME's `continuation: true`); a decline after `failed.RETRY` lands in `paused` even when the flag was cleared on the way to `failed` (RETRY's `continuation: true`). `__tests__/useModelHub.test.ts`: `readDownloadModelId` returns only a `paused` row's model, null for `downloading`/`failed`/`smoke-testing`/`smoke-failed`/cleared rows, and rejects on a read failure.
+
 `__tests__/modelHubLayoutRestoreCellular.test.tsx`: renders the REAL `src/app/model-hub/_layout.tsx` (real machine and provider; store, network gate, download service and router mocked): restore over cellular shows the sheet exactly once, replaces to `/model-hub/download`, downloads nothing until confirm, then Confirm closes the sheet and starts the download; Cancel closes the sheet and starts nothing. Fails if `<CellularConfirm />` is removed from the layout.
 `__tests__/modelHubDownloadSmokeFailed.test.tsx` covers "Choose another model" landing on the list (via the transition effect).
 
@@ -73,6 +75,8 @@ The old "restore downloads without a network check" test now asserts the check r
 ## Accepted limitations
 
 - `paused` has no import or choose-another exit on cellular: a declined continuation is resumed with consent, waits for Wi-Fi, or the user leaves the hub.
+
+- The foreground resume runs one `checkNetwork`, so a transient offline read — a Wi-Fi re-association race right after foregrounding, or a connected non-Wi-Fi/cellular interface (VPN, ethernet, other) that the gate maps to `offline` — can land a resumable download in `awaitingWifi`. The user recovers with Try again; not retried automatically in this PATCH (review round 2, accepted instead of a retry timer).
 
 - An orphaned partial with no row is freed only by the next `checkingExisting` sweep.
 
@@ -88,3 +92,4 @@ Rule 9 (no surprise network use) is better served: cellular use is always consen
 - [ ] On device: start a download on Wi-Fi, kill the app, reopen the hub on cellular → cellular prompt appears.
 - [ ] On device: start on Wi-Fi, background, return on cellular → cellular prompt appears; returning on Wi-Fi resumes with no prompt.
 - [ ] On device: `cellularConfirm` then background then foreground on cellular in quick succession re-presents the sheet (RN iOS Modal re-present timing).
+- [ ] On device: after a cellular decline, every Resume (and Retry) asks again before using cellular data — consent is re-checked per continuation attempt, not remembered.
