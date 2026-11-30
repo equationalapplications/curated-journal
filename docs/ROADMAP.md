@@ -1,7 +1,7 @@
 # ROADMAP — what gets built, in what order
 
 > **ROADMAP.md** · v1.2 · 2026-11-14 ·
-> Authority: derived from [INTENT.md](../INTENT.md) — the fourteen-rule
+> Authority: derived from [INTENT.md](../INTENT.md) — the fifteen-rule
 > charter — and the live state of this repository as of 2026-10-28
 > (`main` at `3fd45cf`, version 4.0.1, Expo SDK 58; the date above is
 > this amendment's date). Every step below
