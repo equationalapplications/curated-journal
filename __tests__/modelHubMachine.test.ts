@@ -1180,6 +1180,29 @@ describe('modelHubMachine', () => {
       actor.stop();
     });
 
+    it('H8: after a disk-full RETRY nulls the hub model, picking another model still abandons the controller record', async () => {
+      // Opus r1 MINOR 2: the check must read the controller's record too, or the
+      // held `failed` row for A survives and a later pause(B) throws WrongModelError.
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => 'offline' as const),
+        verifyDownload: jest.fn(() => false),
+      });
+      (api.checkNetwork as jest.Mock).mockResolvedValueOnce('wifi');
+      api.startDownload.mockRejectedValueOnce(new Error('ENOSPC: no space left on device'));
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('failed'), { timeout: 3000 });
+      actor.send({ type: 'RETRY' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      expect(actor.getSnapshot().context.modelId).toBeNull();
+      await until(() => api.downloads.snapshot().modelId === 'fast-light');
+      api.clearDownloadState.mockClear();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'smarter-slower' });
+      await until(() => api.clearDownloadState.mock.calls.length > 0);
+      expect(api.clearDownloadState).toHaveBeenCalledTimes(1);
+      actor.stop();
+    });
+
     it('LEAVE_WAITING then picking a different model offline clears the abandoned row', async () => {
       const api = makeApi({ checkNetwork: jest.fn(async () => 'offline' as const), verifyDownload: jest.fn(() => false) });
       const actor = createActor(modelHubMachine, { input: { api } }).start();

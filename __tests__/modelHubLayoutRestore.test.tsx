@@ -111,6 +111,40 @@ describe('layout restore from the controller snapshot', () => {
     }
   });
 
+  it('a transfer that failed while the hub was closed is recorded failed, not restored as a continuation', async () => {
+    // Opus r1 MINOR 1: the row still says `downloading`; restoring it would
+    // restart the download on Wi-Fi unasked, or show a stale error.
+    jest.mocked(deletePartialFile).mockClear();
+    const api = hub({ modelId: 'fast-light', status: 'downloading', pauseState: null }, async () => {
+      throw new Error('connection lost');
+    });
+    await api.downloads.start('fast-light');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.downloads.snapshot().phase).toBe('failed');
+    const record = jest.spyOn(api.downloads, 'record');
+    await render(<Layout />);
+    await waitFor(() => expect(record).toHaveBeenCalledWith('fast-light', 'failed'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockCheck).not.toHaveBeenCalled();
+    expect(mockStart).toHaveBeenCalledTimes(1);
+    expect(deletePartialFile).not.toHaveBeenCalled();
+    expect(await api.downloads.readRow()).toEqual(expect.objectContaining({ modelId: 'fast-light', status: 'failed' }));
+  });
+
+  it('a disk-full failure while the hub was closed also deletes the partial (P12)', async () => {
+    jest.mocked(deletePartialFile).mockClear();
+    const api = hub({ modelId: 'fast-light', status: 'downloading', pauseState: null }, async () => {
+      throw new Error('ENOSPC: no space left on device');
+    });
+    await api.downloads.start('fast-light');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.downloads.snapshot().error?.code).toBe('disk-full');
+    await render(<Layout />);
+    await waitFor(() => expect(deletePartialFile).toHaveBeenCalledTimes(1));
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
   it('phase none with an unrestorable row abandons it', async () => {
     const api = hub({ modelId: 'removed-model', status: 'paused', pauseState: null }, async () => true);
     const abandon = jest.spyOn(api.downloads, 'abandon');

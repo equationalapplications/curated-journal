@@ -163,6 +163,17 @@ async function runSmokeTestAndCommit(
 }
 
 /**
+ * H8: does a pick of `pickedId` abandon a saved download? Either the hub's own
+ * model or the controller's record counts — after a disk-full RETRY or a reopen
+ * over a `failed` row the hub's `modelId` is null while the controller still
+ * holds the other model, and a later `pause()` for the pick would throw.
+ */
+function holdsOtherModel(context: Context, pickedId: CuratedModelId): boolean {
+  const held = [context.modelId, context.api.downloads.snapshot().modelId];
+  return held.some((id) => id !== null && id !== pickedId);
+}
+
+/**
  * Fire-and-forget `abandon()` from a synchronous action: best effort, but a
  * clear that did not land (or rejected) is logged, never silently dropped.
  */
@@ -351,7 +362,7 @@ export const modelHubMachine = setup({
               // Picking a different model abandons any saved continuation row
               // (e.g. kept by LEAVE_WAITING): it would otherwise resume later.
               ({ context, event }) => {
-                if (context.modelId && context.modelId !== event.modelId) {
+                if (holdsOtherModel(context, event.modelId)) {
                   abandonAndWarn(context.api);
                 }
               },
@@ -370,7 +381,7 @@ export const modelHubMachine = setup({
               // Picking a different model abandons any saved continuation row
               // (e.g. kept by LEAVE_WAITING): it would otherwise resume later.
               ({ context, event }) => {
-                if (context.modelId && context.modelId !== event.modelId) {
+                if (holdsOtherModel(context, event.modelId)) {
                   abandonAndWarn(context.api);
                 }
               },

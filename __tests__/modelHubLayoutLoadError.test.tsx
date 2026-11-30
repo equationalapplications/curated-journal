@@ -58,6 +58,7 @@ const emptySnapshot = {
   rowSaved: true,
   error: null,
   stoppedForStrict: false,
+  pauseFailed: false,
 };
 
 describe('T-S3 the layout when the download state cannot be loaded', () => {
