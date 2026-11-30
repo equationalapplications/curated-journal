@@ -2,7 +2,7 @@
   "expo": {
     "name": "Curated Journal",
     "slug": "curated-journal",
-    "version": "9.2.4",
+    "version": "9.2.5",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "cur",
