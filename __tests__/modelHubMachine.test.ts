@@ -939,6 +939,116 @@ describe('modelHubMachine', () => {
       actor.stop();
     });
 
+    it('APP_BACKGROUND during a fresh start network check does not start the download', async () => {
+      let release: (v: 'wifi') => void = () => undefined;
+      const checkNetwork = jest.fn(() => new Promise<'wifi'>((r) => { release = r; }));
+      const api = makeApi({ checkNetwork });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('confirmingNetwork'), { timeout: 3000 });
+      actor.send({ type: 'APP_BACKGROUND' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      release('wifi');
+      await tick();
+      expect(api.startDownload).not.toHaveBeenCalled();
+      expect(api.resumeDownload).not.toHaveBeenCalled();
+      expect(actor.getSnapshot().matches('paused')).toBe(true);
+      expect(api.persistDownloadState).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'paused' }));
+      actor.stop();
+    });
+
+    it('fresh pick backgrounded during the check, foregrounded offline: LEAVE_WAITING persists no paused row', async () => {
+      let release: (v: 'wifi') => void = () => undefined;
+      let calls = 0;
+      const checkNetwork = jest.fn(() => {
+        calls += 1;
+        return calls === 1 ? new Promise<'wifi'>((r) => { release = r; }) : Promise.resolve('offline' as const);
+      });
+      const api = makeApi({ checkNetwork, verifyDownload: jest.fn(() => false) });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('confirmingNetwork'), { timeout: 3000 });
+      actor.send({ type: 'APP_BACKGROUND' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      await tick();
+      release('wifi');
+      actor.send({ type: 'APP_FOREGROUND' });
+      await waitFor(actor, (s) => s.matches('awaitingWifi'), { timeout: 3000 });
+      actor.send({ type: 'LEAVE_WAITING' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      await tick();
+      expect(api.persistDownloadState).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'paused' }));
+      actor.stop();
+    });
+
+    it('live download backgrounded (pauseDownload null), foregrounded on cellular: Cancel returns to paused', async () => {
+      let net: 'wifi' | 'cellular' = 'wifi';
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        pauseDownload: jest.fn(async () => null),
+        startDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'APP_BACKGROUND' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      await tick();
+      net = 'cellular';
+      actor.send({ type: 'APP_FOREGROUND' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      actor.stop();
+    });
+
+    it('foreground before pauseTask resolves, on cellular: the re-check waits for the pause, then Cancel returns to paused', async () => {
+      // D4: `pausing` holds APP_FOREGROUND (resumeOnSettle) until the
+      // controller settles the pause; only then does the network re-check run.
+      let net: 'wifi' | 'cellular' = 'wifi';
+      let releasePause: () => void = () => undefined;
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        startDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+        pauseDownload: jest.fn(
+          () => new Promise<never>((r) => {
+            releasePause = () => (r as (v: unknown) => void)({ url: fastLight.hfUrl, fileUri: 'file:///f.gguf', isDirectory: false, resumeData: 'rd' });
+          }),
+        ),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'APP_BACKGROUND' });
+      net = 'cellular';
+      actor.send({ type: 'APP_FOREGROUND' });
+      await until(() => (api.pauseDownload as jest.Mock).mock.calls.length > 0);
+      await tick();
+      expect(actor.getSnapshot().matches('pausing')).toBe(true);
+      releasePause();
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      expect(actor.getSnapshot().context.continuation).toBe(true);
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      expect(actor.getSnapshot().context.pauseState).toEqual(expect.objectContaining({ resumeData: 'rd' }));
+      actor.stop();
+    });
+
+    it('LEAVE_WAITING then re-selecting a held row without pause state stays a continuation', async () => {
+      let net: 'offline' | 'cellular' = 'offline';
+      const api = makeApi({ checkNetwork: jest.fn(async () => net), verifyDownload: jest.fn(() => false) });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: null });
+      await waitFor(actor, (s) => s.matches('awaitingWifi'), { timeout: 3000 });
+      actor.send({ type: 'LEAVE_WAITING' });
+      net = 'cellular';
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      actor.stop();
+    });
+
     it('APP_BACKGROUND on the cellular prompt of a continuation re-pauses', async () => {
       const api = makeApi({ checkNetwork: jest.fn(async () => 'cellular' as const), verifyDownload: jest.fn(() => false) });
       const actor = createActor(modelHubMachine, { input: { api } }).start();
@@ -947,6 +1057,84 @@ describe('modelHubMachine', () => {
       actor.send({ type: 'APP_BACKGROUND' });
       await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
       expect(actor.getSnapshot().context.pausedReason).toBe('background');
+      actor.stop();
+    });
+
+    it('APP_BACKGROUND on the cellular prompt of a fresh pick stays in cellularConfirm and persists nothing', async () => {
+      const api = makeApi({ checkNetwork: jest.fn(async () => 'cellular' as const) });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'APP_BACKGROUND' });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(actor.getSnapshot().matches('cellularConfirm')).toBe(true);
+      expect(api.persistDownloadState).not.toHaveBeenCalled();
+      actor.stop();
+    });
+
+    it('fail, RETRY, re-select on cellular: Cancel returns to selecting (stale continuation reset on RETRY to selecting; downloading.entry reset overlaps)', async () => {
+      let net: 'wifi' | 'cellular' = 'wifi';
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        verifyDownload: jest.fn(() => false),
+        startDownload: jest.fn().mockRejectedValue(new Error('boom')),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: null });
+      await waitFor(actor, (s) => s.matches('failed'), { timeout: 3000 });
+      actor.send({ type: 'RETRY' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      net = 'cellular';
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      actor.stop();
+    });
+
+    it('fresh pick backgrounded during the check, foregrounded on cellular: Cancel returns to selecting', async () => {
+      let release: (v: 'wifi') => void = () => undefined;
+      let calls = 0;
+      const checkNetwork = jest.fn(() => {
+        calls += 1;
+        return calls === 1 ? new Promise<'wifi'>((r) => { release = r; }) : Promise.resolve('cellular' as const);
+      });
+      const api = makeApi({ checkNetwork, verifyDownload: jest.fn(() => false) });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('confirmingNetwork'), { timeout: 3000 });
+      actor.send({ type: 'APP_BACKGROUND' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      await tick();
+      release('wifi');
+      actor.send({ type: 'APP_FOREGROUND' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      await tick();
+      expect(api.persistDownloadState).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'paused' }));
+      actor.stop();
+    });
+
+    it('restore, smoke fails, RETRY verify fails, RETRY to selecting, re-pick on cellular: Cancel returns to selecting', async () => {
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => 'cellular' as const),
+        verifyDownload: jest.fn().mockReturnValueOnce(true).mockReturnValue(false),
+        runSmokeTest: jest.fn(async () => ({ ok: false })),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: null });
+      await waitFor(actor, (s) => s.matches('smokeFailed'), { timeout: 3000 });
+      actor.send({ type: 'RETRY' });
+      await waitFor(actor, (s) => s.matches('failed'), { timeout: 3000 });
+      actor.send({ type: 'RETRY' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      await tick();
+      expect(api.persistDownloadState).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'paused' }));
       actor.stop();
     });
 
@@ -1000,6 +1188,29 @@ describe('modelHubMachine', () => {
       actor.send({ type: 'LEAVE_WAITING' });
       actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
       expect(api.clearDownloadState).not.toHaveBeenCalled();
+      actor.stop();
+    });
+
+    it('a failed SELECT_MODEL row clear is warned, not silently discarded', async () => {
+      // CodeRabbit minor (round 3): the fire-and-forget clear must follow the
+      // codebase's best-effort pattern — swallow AND warn — so a failed clear
+      // that leaves an abandoned row behind is at least visible in the logs.
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => 'offline' as const),
+        clearDownloadState: jest.fn(async () => {
+          throw new Error('db down');
+        }),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: null });
+      await waitFor(actor, (s) => s.matches('awaitingWifi'), { timeout: 3000 });
+      // The clear fires on SELECT_MODEL from the list, not from awaitingWifi.
+      actor.send({ type: 'LEAVE_WAITING' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      actor.send({ type: 'SELECT_MODEL', modelId: 'smarter-slower' });
+      await until(() => warn.mock.calls.some((c) => String(c[0]).includes('clear the abandoned')));
+      warn.mockRestore();
       actor.stop();
     });
 
@@ -1066,6 +1277,95 @@ describe('modelHubMachine', () => {
       await api.downloads.load();
       expect(api.downloads.snapshot().rowSaved).toBe(true);
       expect(api.resumeDownload).not.toHaveBeenCalled();
+      actor.stop();
+    });
+
+    it('a Pause after a cellular-declined resume really pauses the live download (PAUSE marks a continuation)', async () => {
+      // Regression guard: downloading.entry resets continuation, so PAUSE must
+      // set it again — without that a later Pause takes pauseTask's in-memory
+      // fresh-pick path and never pauses the live download the Resume started.
+      let net: 'wifi' | 'cellular' = 'cellular';
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        verifyDownload: jest.fn(() => false),
+        resumeDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      await restoreInto(api, actor, { type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: record });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      net = 'wifi';
+      actor.send({ type: 'RESUME' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'PAUSE' });
+      await waitFor(actor, (s) => s.matches('paused') && s.context.pauseState !== null, { timeout: 3000 });
+      expect(api.pauseDownload).toHaveBeenCalled();
+      expect(api.persistDownloadState).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'paused', pauseState: expect.objectContaining({ resumeData: 'rd' }) }),
+      );
+      actor.stop();
+    });
+
+    it('a cellular decline after a manual RESUME keeps the row paused, not abandoned', async () => {
+      // Regression guard for RESUME's continuation:true: a user Resume from a
+      // held pause must count as a continuation — dropping the assign sends the
+      // decline to selecting and silently abandons the download.
+      let net: 'wifi' | 'cellular' = 'wifi';
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        startDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'PAUSE' });
+      await waitFor(actor, (s) => s.matches('paused') && s.context.pauseState !== null, { timeout: 3000 });
+      net = 'cellular';
+      actor.send({ type: 'RESUME' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
+      await tick();
+      expect(api.persistDownloadState).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'paused', pauseState: expect.objectContaining({ resumeData: 'rd' }) }),
+      );
+      actor.stop();
+    });
+
+    it('a decline after failed.RETRY keeps it paused even when the continuation flag was reset', async () => {
+      // Regression guard for RETRY's continuation:true: reaching failed through
+      // a pauseTask error leaves continuation false (downloading.entry cleared
+      // it), so the assign on the RETRY branch is what makes a later decline
+      // keep the download instead of abandoning it.
+      let net: 'wifi' | 'cellular' = 'wifi';
+      let pauseAttempts = 0;
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => net),
+        startDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+        resumeDownload: jest.fn(() => new Promise<boolean>(() => undefined)),
+        pauseDownload: jest.fn(() => {
+          pauseAttempts += 1;
+          return pauseAttempts === 1
+            ? Promise.resolve({ url: fastLight.hfUrl, fileUri: 'file:///f.gguf', isDirectory: false, resumeData: 'rd' })
+            : Promise.reject(new Error('pause failed'));
+        }),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'PAUSE' });
+      await waitFor(actor, (s) => s.matches('paused') && s.context.pauseState !== null, { timeout: 3000 });
+      actor.send({ type: 'RESUME' });
+      await waitFor(actor, (s) => s.matches('downloading'), { timeout: 3000 });
+      actor.send({ type: 'PAUSE' });
+      await waitFor(actor, (s) => s.matches('failed'), { timeout: 3000 });
+      expect(actor.getSnapshot().context.pauseState).toEqual(expect.objectContaining({ resumeData: 'rd' }));
+      net = 'cellular';
+      actor.send({ type: 'RETRY' });
+      await waitFor(actor, (s) => s.matches('cellularConfirm'), { timeout: 3000 });
+      actor.send({ type: 'CELLULAR_CANCEL' });
+      await waitFor(actor, (s) => s.matches('paused'), { timeout: 3000 });
       actor.stop();
     });
   });

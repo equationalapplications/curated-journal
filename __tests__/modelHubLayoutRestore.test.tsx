@@ -46,6 +46,7 @@ jest.mock('@/machines/modelHubMachine', () => ({
 
 import Layout from '@/app/model-hub/_layout';
 import { makeHubApi } from './helpers/hubApi';
+import { deletePartialFile, verifyDownload } from '@/services/modelDownloadService';
 
 const mockStart = jest.fn();
 
@@ -86,6 +87,28 @@ describe('layout restore from the controller snapshot', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(mockCheck).not.toHaveBeenCalled();
     expect(mockStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('a completed phase whose file fails verification shows the verify error, never the network check (H9b)', async () => {
+    // Distinguishes the finished path: an ordinary restore of this `downloading`
+    // row goes checkingExisting -> confirmingNetwork on a failed verify and
+    // calls checkNetwork; H9b goes straight to `verifying`, whose failure
+    // deletes the bad file and stops at the verify error.
+    jest.mocked(verifyDownload).mockReturnValue(false);
+    jest.mocked(deletePartialFile).mockClear();
+    try {
+      const api = hub({ modelId: 'fast-light', status: 'downloading', pauseState: null }, async () => true);
+      await api.downloads.start('fast-light');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(api.downloads.snapshot().phase).toBe('completed');
+      await render(<Layout />);
+      await waitFor(() => expect(deletePartialFile).toHaveBeenCalledWith(expect.any(String)));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(mockCheck).not.toHaveBeenCalled();
+      expect(mockStart).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.mocked(verifyDownload).mockReturnValue(true);
+    }
   });
 
   it('phase none with an unrestorable row abandons it', async () => {

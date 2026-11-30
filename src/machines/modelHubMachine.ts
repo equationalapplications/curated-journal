@@ -3,7 +3,7 @@ import { getCuratedModel, type CuratedModel, type CuratedModelId } from '@/catal
 import { classifyDownloadError, coerceInt64 } from '@/lib/downloadErrorTaxonomy';
 import type { NetworkGateState } from '@/lib/networkGate';
 import type { DownloadPauseStateRecord } from '@/services/modelDownloadState';
-import type { ModelDownloadController } from '@/services/modelDownloadController';
+import type { ModelDownloadController, PauseResult } from '@/services/modelDownloadController';
 
 export type ModelHubMachineEvents =
   | { type: 'SELECT_MODEL'; modelId: CuratedModelId }
@@ -264,8 +264,25 @@ export const modelHubMachine = setup({
       },
     ),
     pauseTask: fromPromise(
-      async ({ input }: { input: { api: ModelHubApi; modelId: CuratedModelId } }) =>
-        input.api.downloads.pause(input.modelId),
+      async ({
+        input,
+      }: {
+        input: {
+          api: ModelHubApi;
+          modelId: CuratedModelId;
+          pauseState: DownloadPauseStateRecord | null;
+          continuation: boolean;
+        };
+      }): Promise<PauseResult> => {
+        // A fresh pick paused during its network check has no transfer and no
+        // row (controller phase 'none'): settle the pause in memory. Calling
+        // the controller would save a `paused` row and trap the user in a
+        // download they never started.
+        if (!input.continuation) {
+          return { kind: 'paused', pauseState: input.pauseState, strict: false, rowSaved: false };
+        }
+        return input.api.downloads.pause(input.modelId);
+      },
     ),
     verifyTask: fromPromise(
       async ({ input }: { input: { api: ModelHubApi; model: CuratedModel } }) =>
@@ -322,7 +339,12 @@ export const modelHubMachine = setup({
               // (e.g. kept by LEAVE_WAITING): it would otherwise resume later.
               ({ context, event }) => {
                 if (context.modelId && context.modelId !== event.modelId) {
-                  void context.api.downloads.abandon().catch(() => undefined);
+                  void context.api.downloads.abandon().then(
+                    ({ rowSaved }) => {
+                      if (!rowSaved) console.warn('[model-hub] could not clear the abandoned download row');
+                    },
+                    (cause) => console.warn('[model-hub] could not clear the abandoned download row', cause),
+                  );
                 }
               },
               assign({
@@ -341,7 +363,12 @@ export const modelHubMachine = setup({
               // (e.g. kept by LEAVE_WAITING): it would otherwise resume later.
               ({ context, event }) => {
                 if (context.modelId && context.modelId !== event.modelId) {
-                  void context.api.downloads.abandon().catch(() => undefined);
+                  void context.api.downloads.abandon().then(
+                    ({ rowSaved }) => {
+                      if (!rowSaved) console.warn('[model-hub] could not clear the abandoned download row');
+                    },
+                    (cause) => console.warn('[model-hub] could not clear the abandoned download row', cause),
+                  );
                 }
               },
               assign({
@@ -354,7 +381,7 @@ export const modelHubMachine = setup({
                   event.modelId === context.modelId ? context.pauseState : null,
                 pausedReason: null,
                 continuation: ({ context, event }) =>
-                  event.modelId === context.modelId && context.pauseState !== null,
+                  event.modelId === context.modelId && (context.pauseState !== null || context.continuation),
               }),
             ],
           },
@@ -362,9 +389,11 @@ export const modelHubMachine = setup({
         IMPORT_CUSTOM: { target: 'customImport' },
         RESTORE_DOWNLOAD: [
           {
-            // H9b: the file finished while no hub was open.
+            // H9b: the file finished while no hub was open. Straight to verify,
+            // as a normal completion: a bad file reaches the verify error, never
+            // the network check (which could prompt for cellular or re-download).
             guard: ({ event }) => event.finished === true,
-            target: 'checkingExisting',
+            target: 'verifying',
             actions: assign({
               modelId: ({ event }) => event.modelId,
               pauseState: ({ event }) => event.pauseState,
@@ -478,9 +507,10 @@ export const modelHubMachine = setup({
     },
     confirmingNetwork: {
       on: {
-        // Nothing is downloading yet: re-pause so the next foreground re-checks.
+        // Nothing is downloading yet: re-pause so the next foreground re-checks
+        // (fresh starts too: a late wifi result must not start a download while
+        // backgrounded; a fresh pause persists nothing, see pauseTask).
         APP_BACKGROUND: {
-          guard: ({ context }) => context.continuation,
           target: 'pausing',
           actions: assign({ pausedReason: 'background' as const }),
         },
@@ -546,6 +576,9 @@ export const modelHubMachine = setup({
           },
           { target: 'selecting' },
         ],
+        // Only continuations re-pause here: a fresh pick's prompt just stays up
+        // (nothing downloads until the user taps), unlike confirmingNetwork,
+        // where a late wifi result could start a download while backgrounded.
         APP_BACKGROUND: {
           guard: ({ context }) => context.continuation,
           target: 'pausing',
@@ -564,7 +597,10 @@ export const modelHubMachine = setup({
       },
     },
     downloading: {
-      entry: assign({ pausedReason: null }),
+      // The network check is over once a download starts; a stale true would
+      // send a later fresh pick's Cancel to paused. Pausing a live transfer
+      // below makes it a continuation again.
+      entry: assign({ pausedReason: null, continuation: false }),
       invoke: {
         src: 'runDownload',
         input: ({ context }) => ({
@@ -583,10 +619,14 @@ export const modelHubMachine = setup({
         // The resume data that got us here is spent: a later failure must not
         // RETRY by resuming from it.
         DOWNLOAD_COMPLETE: { target: 'verifying', actions: assign({ pauseState: null }) },
-        PAUSE: { target: 'pausing', actions: assign({ pausedReason: 'user' as const }) },
-        APP_BACKGROUND: { target: 'pausing', actions: assign({ pausedReason: 'background' as const }) },
+        // Each pause of a started transfer is a continuation: pauseTask asks the controller.
+        PAUSE: { target: 'pausing', actions: assign({ pausedReason: 'user' as const, continuation: true }) },
+        APP_BACKGROUND: {
+          target: 'pausing',
+          actions: assign({ pausedReason: 'background' as const, continuation: true }),
+        },
         // A refusal (the strict latch or the gate) never starts anything: pause, which saves `paused`.
-        REFUSED: { target: 'pausing', actions: assign({ pausedReason: 'strict' as const }) },
+        REFUSED: { target: 'pausing', actions: assign({ pausedReason: 'strict' as const, continuation: true }) },
         // The attach found nothing running: restore normally, behind the network check (P1).
         NOT_LIVE: {
           target: 'confirmingNetwork',
@@ -623,7 +663,12 @@ export const modelHubMachine = setup({
       entry: assign({ resumeOnSettle: false }),
       invoke: {
         src: 'pauseTask',
-        input: ({ context }) => ({ api: context.api, modelId: context.modelId as CuratedModelId }),
+        input: ({ context }) => ({
+          api: context.api,
+          modelId: context.modelId as CuratedModelId,
+          pauseState: context.pauseState,
+          continuation: context.continuation,
+        }),
         onDone: [
           {
             guard: ({ context, event }) =>
@@ -638,10 +683,10 @@ export const modelHubMachine = setup({
           {
             guard: ({ context, event }) =>
               event.output.kind === 'paused' && context.pausedReason === 'background' && context.resumeOnSettle,
+            // Continuation is unchanged: a fresh pick foregrounded mid-pause stays fresh.
             target: 'confirmingNetwork',
             actions: assign({
               pauseState: ({ event }) => (event.output.kind === 'paused' ? event.output.pauseState : null),
-              continuation: true,
             }),
           },
           {
@@ -712,7 +757,9 @@ export const modelHubMachine = setup({
         APP_FOREGROUND: {
           guard: ({ context }) => context.pausedReason === 'background',
           target: 'confirmingNetwork',
-          actions: assign({ continuation: true }),
+          // Continuation is unchanged: a paused live transfer, a restored row and a
+          // held re-pick already carry true; a fresh pick paused during its network
+          // check stays false (its pause saved no row).
         },
         // A strict stop that arrives after the pause settled relabels it (H5).
         TRANSFER_STOPPED: {
@@ -851,14 +898,14 @@ export const modelHubMachine = setup({
           {
             guard: ({ context }) => context.error?.code === 'disk-full',
             target: 'selecting',
-            actions: assign({ modelId: null, pauseState: null, error: null }),
+            actions: assign({ modelId: null, pauseState: null, error: null, continuation: false }),
           },
           {
             guard: ({ context }) => context.pauseState !== null,
             target: 'confirmingNetwork',
             actions: assign({ continuation: true }),
           },
-          { target: 'selecting' },
+          { target: 'selecting', actions: assign({ continuation: false }) },
         ],
       },
     },
