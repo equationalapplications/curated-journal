@@ -10,6 +10,7 @@ import * as downloadService from '@/services/modelDownloadService';
 import * as smokeTest from '@/lib/modelSmokeTest';
 import * as entityStorage from '@/lib/entityStorage';
 import type { CuratedModel } from '@/catalog/modelManifest';
+import { makeHubApi } from './helpers/hubApi';
 
 jest.mock('expo-file-system', () => ({
   File: jest.fn().mockImplementation((..._args: unknown[]) => ({ exists: true, size: 2393231072, delete: jest.fn() })),
@@ -55,6 +56,7 @@ function makeStore() {
   return {
     get: jest.fn(async () => null),
     readRow: jest.fn(async () => null),
+    snapshot: jest.fn(() => ({ rowSaved: true })),
     subscribe: jest.fn(() => () => undefined),
   };
 }
@@ -212,6 +214,28 @@ describe('createModelHubApi memory and orphan wiring', () => {
     await api.deleteOrphanedModelFiles('fast-light');
     expect(deleteOrphanedCuratedModelFiles).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('deleteOrphanedModelFiles skips the sweep while a row clear has not landed (real controller)', async () => {
+    // CodeRabbit :113 — saveClear() drops the in-memory row before the store
+    // clear. If that clear fails, memory says "no row" while the store still
+    // holds `paused`, which owns its partial. The sweep must not trust memory.
+    jest.mocked(deleteOrphanedCuratedModelFiles).mockClear();
+    jest.mocked(entityStorage.getModelPath).mockResolvedValue(null);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const hub = makeHubApi({
+      initialRow: { modelId: 'smarter-slower', status: 'paused', pauseState: null },
+      clearDownloadState: async () => {
+        throw new Error('db down');
+      },
+    });
+    await hub.downloads.load();
+    await expect(hub.downloads.abandon()).resolves.toEqual({ rowSaved: false });
+    const api = createModelHubApi(hub.downloads);
+    await api.deleteOrphanedModelFiles('fast-light');
+    expect(deleteOrphanedCuratedModelFiles).not.toHaveBeenCalled();
+    warn.mockRestore();
+    jest.mocked(entityStorage.getModelPath).mockReset();
   });
 
   it('skips cleanup and resolves when getModelPath rejects', async () => {

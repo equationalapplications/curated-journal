@@ -18,8 +18,8 @@ jest.mock('@/hooks/useModelHub', () => ({
       return { rowSaved: mockRowSaved.value };
     },
     readDownloadRow: async () => {
-      const id = await mockReadRow();
-      return id ? { modelId: id, status: 'paused' } : null;
+      const row = await mockReadRow();
+      return typeof row === 'string' ? { modelId: row, status: 'paused' } : (row ?? null);
     },
   }),
 }));
@@ -288,6 +288,16 @@ describe('model-hub custom import', () => {
         keepModelId: 'fast-light',
         currentModelPath: 'file:///documents/old.gguf',
       });
+    });
+
+    it('spares only a paused row: any other status frees its partial in the pre-copy sweep', async () => {
+      for (const status of ['downloading', 'failed', 'smoke-testing', 'smoke-failed']) {
+        mockDeleteOrphans.mockClear();
+        mockReadRow.mockResolvedValueOnce({ modelId: 'fast-light', status });
+        await pressImport();
+        await waitFor(() => expect(mockDeleteOrphans).toHaveBeenCalled());
+        expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBeNull();
+      }
     });
 
     it('leaves the file and row untouched when the smoke test fails', async () => {

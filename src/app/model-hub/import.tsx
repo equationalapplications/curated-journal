@@ -51,11 +51,15 @@ export default function ModelHubImportScreen() {
     // The saved download's partial must survive until this import succeeds: the
     // row stays `paused` with resume data, and a later Resume would
     // setLength(offset) over a deleted file, zero-filling the head into a
-    // file that passes the size-only verify. An unreadable row means skip the sweep.
+    // file that passes the size-only verify. Only a paused row is spared — the
+    // only status that restores with resume data, matching
+    // deleteOrphanedModelFiles' guard; any other status's partial is a true
+    // orphan. An unreadable row means skip the sweep.
     let keptModelId: CuratedModelId | null = null;
     let rowKnown = true;
     try {
-      keptModelId = ((await readDownloadRow())?.modelId as CuratedModelId | null | undefined) ?? null;
+      const row = await readDownloadRow();
+      keptModelId = row?.status === 'paused' ? ((row.modelId as CuratedModelId | null | undefined) ?? null) : null;
     } catch {
       rowKnown = false;
     }

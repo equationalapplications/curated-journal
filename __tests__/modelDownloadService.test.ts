@@ -128,6 +128,16 @@ describe('modelDownloadService', () => {
       expect(fromSavable).not.toHaveBeenCalled();
     });
 
+    it('starts fresh when the partial size is unreadable, not fail-open', async () => {
+      // coerceInt64 maps an unusable size read to +Infinity, which would pass
+      // `>= offset` and let resumeAsync zero-fill a possibly short partial
+      // into a size-valid corrupt file. The guard must fail closed instead.
+      partial(true, Number.NaN);
+      await resumeDownload(pause, {}).promise;
+      expect(fromSavable).not.toHaveBeenCalled();
+      expect(DownloadTask).toHaveBeenCalledTimes(1);
+    });
+
     it('resumes when the partial is at least the offset', async () => {
       partial(true, 1000);
       await resumeDownload(pause, {}).promise;

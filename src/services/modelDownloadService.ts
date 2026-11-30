@@ -40,7 +40,11 @@ function partialCoversOffset(pauseState: DownloadPauseStateRecord): boolean {
   const offset = Number(raw);
   try {
     const file = new File(pauseState.fileUri);
-    return file.exists && coerceInt64(file.size) >= offset;
+    // Fail closed on an unusable size read: coerceInt64 maps one to
+    // +Infinity, which would pass `>= offset` and let resumeAsync zero-fill
+    // a possibly short partial into a size-valid corrupt file.
+    const size = coerceInt64(file.size);
+    return file.exists && Number.isFinite(size) && size >= offset;
   } catch {
     return false;
   }

@@ -67,6 +67,18 @@ export function toRestoreState(
   };
 }
 
+/**
+ * The saved row, but only when the store agrees with memory. A write or clear
+ * that did not land (`rowSaved: false`) leaves the stored row unknown — a
+ * failed clear can leave a `paused` row on disk that still owns a partial — so
+ * this rejects and every sweep that relies on it skips, as for an unreadable row.
+ */
+async function readSavedRow(downloads: ModelDownloadController) {
+  const row = await downloads.readRow();
+  if (!downloads.snapshot().rowSaved) throw new Error('download row not saved; stored row unknown');
+  return row;
+}
+
 export function createModelHubApi(downloads: ModelDownloadController): ModelHubApi {
   return {
     downloads,
@@ -109,7 +121,7 @@ export function createModelHubApi(downloads: ModelDownloadController): ModelHubA
       // spare their file. Unknown row: skip.
       let rowModelId: CuratedModelId | null;
       try {
-        const row = await downloads.readRow();
+        const row = await readSavedRow(downloads);
         rowModelId = row?.status === 'paused' ? ((row.modelId as CuratedModelId | null | undefined) ?? null) : null;
       } catch (cause) {
         console.warn('[model-hub] skipped orphan cleanup: download row unreadable', cause);
@@ -257,7 +269,7 @@ export function ModelHubProvider({
     pausedReason,
     displayName,
     abandonDownload: () => api.downloads.abandon(),
-    readDownloadRow: () => api.downloads.readRow(),
+    readDownloadRow: () => readSavedRow(api.downloads),
   };
 
   return <ModelHubContext.Provider value={value}>{children}</ModelHubContext.Provider>;
