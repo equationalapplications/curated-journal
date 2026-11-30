@@ -8,7 +8,7 @@ implementation on 2026-11-21. Automated verification passes (type check,
 lint, tests). The on-device checks under Verification are the user's to
 run and never block anything.
 Date: 2026-11-21
-Version cost: MINOR (9.2.0 → 9.3.0), JS-only, OTA-safe (Version cost)
+Version cost: MINOR (9.3.0 → 9.4.0, re-bumped after #131 took 9.3.0), JS-only, OTA-safe (Version cost)
 Closes: #127, #132
 Baseline: PR #125 at head `8f5f484` (lands before this; see Baseline)
 
@@ -382,6 +382,7 @@ type ControllerSnapshot = {
   rowSaved: boolean; // false while that row has not landed
   error: { code: string; message: string } | null; // set in phase `failed`, else null
   stoppedForStrict: boolean; // a latch, see below
+  pauseFailed: boolean; // phase `failed` from a failed pause (pause state kept), not a failed transfer
 };
 ```
 
@@ -954,11 +955,11 @@ states, target or effects.
 | H1 | `downloading` | — | — | Entry no longer writes the row (`start` and `resume` do, before the task exists, which is today's queue order). `runDownload` subscribes for its model, then calls `resume(modelId)` when the context holds a pause state with resume data, and `start(modelId)` otherwise. Its results and events map to the same machine events as before: `completed` → `DOWNLOAD_COMPLETE`, `failed` → `FAIL`, and `attached` seeds progress from the snapshot. `runDownload` subscribes to **`progress`, `completed` and `failed` only**: it never forwards `stopped` (no double delivery, see below). When a `start` or `resume` result of `completed` or `failed` and the matching event could both arrive, the **result is authoritative** (the controller emits the event only for a settlement, never for a result it returns). A `start` or `resume` that rejects (only `TransferInFlightError`: `start` and `resume` define no `WrongModelError`, which only `pause` can raise) maps to `FAIL`. **A `refused` result (reason `stopped-for-strict`, or the gate's) maps to `REFUSED`, which goes `downloading` → `pausing` with `pausedReason: 'strict'`** and runs the same `pause(modelId)` as any pause: a no-op on a held `paused` record, and a `paused` row write on phase `none` (never a `downloading` row). A refusal therefore never leaves a `downloading` row and is never a failure of its own (#117 R10a). The one exception is a held `failed` phase: `pause()` then reports `failed` and H3 maps it to `failed`, as `FAIL` does today. Under strict, #117's M8 makes that unreachable. The only refusal sources are the latch and #117's gate, which exists for Rule 11, so the reason is always `strict`. `SELECT_MODEL` of a different model abandons first (H8), so the record is for this model or for none when this is called. Cleanup only unsubscribes. It never pauses or cancels. **`stopped` events are delivered by a root-level `invoke`** of a `controllerEvents` `fromCallback`, which subscribes once when the machine starts and unsubscribes when it stops. It forwards each `stopped` event as `TRANSFER_STOPPED { reason, modelId, pauseState }`, and every handler guards `event.modelId === context.modelId`. `runDownload` exists only in `downloading`, so without the root subscription a `stopped` that lands in `pausing`, `paused` or a network state would reach nobody (H3, H5, H13, H15). |
 | H2 | `PAUSE`, `APP_BACKGROUND` | `downloading` | `pausing` | `pausedReason` becomes `user` or `background`. `resumeOnSettle: false`. Every entry to `pausing` resets `resumeOnSettle` (see H4). |
 | H3 | `pausing` (new) | — | — | Invokes `pause(modelId)`. `onDone` by result: `paused` → the context's pause state takes the result's, then `confirmingNetwork` (with `continuation`) if the reason is `background` and `resumeOnSettle` is set, otherwise `paused`. A result with `strict: true` sets `pausedReason: 'strict'` and goes to `paused` (never to the network check, H13). `completed` → `verifying`, pause state null. `failed` → `failed`, as `FAIL` does today (P12). `pause-failed` → `failed` with "Could not pause the download. Try again.", pause state kept. `onError` (an invariant error) → `failed`, with the same message. The controller has already cancelled the transfer in every one of these cases (the pause procedure, step 4), so `failed` never holds a live transfer. With reason `background`, `APP_FOREGROUND` sets `resumeOnSettle` and `APP_BACKGROUND` clears it. `TRANSFER_STOPPED` with reason `strict` (delivered by the root subscription of H1, model-matched) sets `pausedReason: 'strict'` and clears `resumeOnSettle`, and the state keeps waiting for `onDone`. The event can arrive before or after the `onDone`, depending on microtask order (a strict stop that **joined** this pause emits it before the `pause()` promise resolves, and a strict stop after the pause returned usually arrives after the `onDone`, but nothing here relies on that: see "A strict stop and a hub pause that cross"). The latch, set on arrival, can also send the hub to `pausing` through `REFUSED` before the stop emits. In every order a `paused` result ends the state `paused` with reason `strict` (a `completed` result goes to `verifying`, and `failed` or `pause-failed` to `failed`, as above). The `onDone` also reads the result's `strict: true`, so either signal alone ends `paused`, never in the network check. A `paused` result goes to `paused` when `pausedReason` is `strict`, whatever `resumeOnSettle` says. Every other event is ignored, so `RESUME` cannot arrive (S1, S2). |
-| H4 | Idle pauses | `confirmingNetwork` + `APP_BACKGROUND` (every pick, fresh ones included: a late `wifi` result must not start a download in the background, #125); `cellularConfirm` + `APP_BACKGROUND` and `cellularConfirm` + `CELLULAR_CANCEL` (continuations only, as today) | `pausing` | Reason `background`, `background` or `restored`. `resumeOnSettle` is reset on **every** entry to `pausing`, these included. For a continuation with no transfer, `pause()` writes the row `paused` and sets the phase `paused` (the pause-on-`none` case). For a **fresh pick** (`continuation` false, phase `none`), `pauseTask` makes **no controller call and no row write**: it settles in memory as `{ kind: 'paused', pauseState: null, strict: false, rowSaved: false }`, so a background during a fresh pick's check never leaves a `paused` row the user never started (owner decision 2026-11-27). `paused` is still entered only from `pausing` (T-H7). `downloading`'s entry resets `continuation`, and `PAUSE`, `APP_BACKGROUND` and `REFUSED` from `downloading` set it again, so every pause of a started transfer asks the controller. `pausing`'s `resumeOnSettle` branch and `paused` + `APP_FOREGROUND` leave `continuation` as it is, so a fresh pick stays fresh. This replaces `idlePause` (P2, P3). |
+| H4 | Idle pauses | `confirmingNetwork` + `APP_BACKGROUND` (every pick, fresh ones included: a late `wifi` result must not start a download in the background, #125); `cellularConfirm` + `APP_BACKGROUND` and `cellularConfirm` + `CELLULAR_CANCEL` (continuations only, as today) | `pausing` | Reason `background`, `background` or `restored`. `resumeOnSettle` is reset on **every** entry to `pausing`, these included. For a continuation with no transfer, `pause()` writes the row `paused` and sets the phase `paused` (the pause-on-`none` case). For a **fresh pick** (`continuation` false, phase `none`), `pauseTask` makes **no controller call and no row write**: it settles in memory as `{ kind: 'paused', pauseState: null, strict: false, rowSaved: true }` (`rowSaved: true`: no write was asked for, as for a held strict result; `strict` is false because nothing in #133 sets the latch — #117's gate must make a fresh pick backgrounded under strict settle as a strict pause, so foreground never re-runs the network check), so a background during a fresh pick's check never leaves a `paused` row the user never started (owner decision 2026-11-27). `paused` is still entered only from `pausing` (T-H7). `downloading`'s entry resets `continuation`, and `PAUSE`, `APP_BACKGROUND` and `REFUSED` from `downloading` set it again, so every pause of a started transfer asks the controller. `pausing`'s `resumeOnSettle` branch and `paused` + `APP_FOREGROUND` leave `continuation` as it is, so a fresh pick stays fresh. This replaces `idlePause` (P2, P3). |
 | H5 | `paused` | — | — | No invoke: `paused` is entered only once the pause has settled. `RESUME` and `APP_FOREGROUND` (reason `background`) → `confirmingNetwork`, as today. `idlePause` is removed. `TRANSFER_STOPPED` with reason `strict` relabels it: `pausedReason: 'strict'`, with the pause state from the event (H13). |
 | H6 | `failed` entry | — | — | `record(modelId, 'failed')` replaces the unawaited write, with a `.catch` so a rejection (a programming error such as `TransferInFlightError`) is logged and never unhandled. It is queued, so a quick `RETRY` that starts a download is ordered after it (S6). |
 | H7 | `smokeFailed` | — | — | Entry calls `record(modelId, 'smoke-failed')`. `CHOOSE_ANOTHER` calls `abandon()` in place of `clearDownloadState`. |
-| H8 | `SELECT_MODEL` (different model), `IMPORT_SMOKE_OK` | as today | as today | `abandon()` replaces `clearDownloadState`. It is queued ahead of any later `start` or `readRow`, so the `checkingExisting` sweep sees the cleared row. |
+| H8 | `SELECT_MODEL` (different model), `IMPORT_SMOKE_OK` | as today | as today | `abandon()` replaces `clearDownloadState`. It is queued ahead of any later `start` or `readRow`, so the `checkingExisting` sweep sees the cleared row. "Different" is checked against both the hub's `context.modelId` and the controller's `snapshot().modelId`: after a disk-full RETRY (or a reopen over a `failed` row) the hub's id is null while the controller still holds the old model, and without the abandon a later `pause()` for the pick would throw `WrongModelError`. |
 | H9 | `RESTORE_DOWNLOAD` with `live: true` (new, guarded first) | `selecting` | `downloading` | The model comes from the event, with `continuation: true` and an `attachOnly` flag. `runDownload` calls **`attach(modelId)`** and never `start()`. `attached` seeds progress from the snapshot (no network check: the transfer never stopped, OQ-1). `completed` → `DOWNLOAD_COMPLETE`, `failed` → `FAIL`. `not-live` (the transfer settled or was stopped between the layout's `load()` and this call) → `NOT_LIVE`, which goes to `confirmingNetwork` with `continuation` and the pause state from the result's snapshot, so a restore never creates a task without the check (P1). |
 | H9b | `RESTORE_DOWNLOAD` with `finished: true` (new, guarded before H9) | `selecting` | `verifying` | The layout's snapshot has phase `completed`: the file finished while no hub was open, so the restore goes to `verifying`, as a normal `DOWNLOAD_COMPLETE` does, with no network check and no new transfer (D7). Its actions: `modelId` from the event, `pauseState` from the event, `continuation: true` and `error: null`. A file that passes goes on to the smoke test. A missing or wrong-size file reaches the verify error (`failed`, the partial deleted), never `confirmingNetwork`, which would prompt for cellular or, on Wi-Fi, start a new download unasked (owner decision 2026-11-27, CodeRabbit on #117). The row stays `downloading` until the hub's own `record(…)` or `abandon()`. |
 | H10 | `RESTORE_DOWNLOAD` of a `paused` row | `selecting` | `paused` | As today. The controller already holds the pause state from `load()`. |
@@ -980,7 +981,14 @@ states, target or effects.
   restores `{ status: 'downloading', live: true }`. A phase of `completed`
   restores `{ finished: true }` (H9b): the row still says `downloading`,
   and sending that through the network check would prompt for cellular or
-  wait for Wi-Fi over a complete file. Anything else goes through
+  wait for Wi-Fi over a complete file. A phase of `failed` that is not
+  a failed pause (`pauseFailed` false) is a transfer that failed while
+  no hub was open; its row still says `downloading`. The layout records
+  it (`record(modelId, 'failed')`, as an open hub's `failed` does),
+  deletes a disk-full partial as P12 does, and restores nothing, so it
+  is never restored as a live continuation (which could restart it on
+  Wi-Fi unasked or show a stale error). A held failed pause is
+  restored as before (#117 M8 relies on it). Anything else goes through
   `toRestoreState({ modelId, status, pauseState })`, composed from the
   snapshot's `row` and `pauseState` (the row omits the pause state), as
   today. `ModelHubRestoreState` and `RESTORE_DOWNLOAD` gain `live: true`
@@ -1039,12 +1047,15 @@ states, target or effects.
   any resume.
 
 - **D7 — Accepted edges.** After a closed hub, a transfer that fails
-  with disk-full leaves its partial on disk, because the controller
-  deletes no file (P12 deletes it today only through the hub). The next
-  sweep removes it (P6, P8). A `completed` phase left by a closed hub restores straight
-  to `verifying` (H9b), and a later `start()` for it still
-  reports `completed`; if the hub's verification then fails, the user
-  sees the verify error and not a silent re-download (T-C10).
+  leaves phase `failed` with the row still `downloading`; the
+  controller deletes no file. The layout records it `failed` at the
+  next hub open and deletes a disk-full partial there (P12, H-layout
+  above), so until then a disk-full partial stays on disk. A `completed` phase left by a closed hub restores straight
+  to `verifying` (H9b). Until the hub records an outcome, a `start()`
+  or `resume()` for it reports `completed` and makes no task (T-C10).
+  If the hub's verification fails, `failed`'s entry records `failed`,
+  which clears the phase, so the user sees the verify error and only
+  an explicit Retry or re-pick downloads again, never a silent one.
   Pre-existing, not introduced here and tracked in #135: the store's row
   writes share the wiki's SQLite connection, so a write that lands inside
   the engine's `withTransactionAsync` joins that transaction and can be
@@ -1053,7 +1064,11 @@ states, target or effects.
   later rolls back, and the store's cached `ready` then stays resolved
   with no table. Today the next hub open re-runs the schema. Under the
   singleton, writes report `rowSaved: false` until the app restarts,
-  which is honest and safe against stale rows.
+  which is honest and safe against stale rows. Because the hub's
+  orphan sweep and the import's pre-copy sweep skip while `rowSaved` is
+  false (H14), they are also skipped for the rest of that session, and
+  partial files can build up until the next launch. That fails closed
+  (nothing is deleted wrongly), and it is accepted.
 
 - **D8 — Web ends a start as Paused.** At baseline, `runDownload`
   sends nothing on a null result (`src/machines/modelHubMachine.ts:204`
@@ -1649,7 +1664,8 @@ On-device, the user's to run when they choose. They never block:
 
 ## Version cost
 
-MINOR, 9.2.0 → 9.3.0, in `package.json`, `app.json` and the
+MINOR, 9.3.0 → 9.4.0 (planned as 9.2.0 → 9.3.0; #131 merged first
+at 9.3.0, so this PR re-bumped on 2026-11-30), in `package.json`, `app.json` and the
 `package-lock.json` root. JS-only: no native module, no config plugin,
 no permission change. The PR touches `modelDownloadState.ts` not at all:
 the open-failure fix lives in the controller (Row writes and the failed-save rule). The runtime version derives from the MAJOR, so it

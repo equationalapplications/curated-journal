@@ -32,6 +32,8 @@ export type ControllerSnapshot = {
   rowSaved: boolean;
   error: { code: string; message: string } | null;
   stoppedForStrict: boolean;
+  /** A `failed` phase that came from a failed pause (its pause state is kept), not a failed transfer. */
+  pauseFailed: boolean;
 };
 
 /** The slice of `DownloadTask` the controller uses. */
@@ -299,6 +301,7 @@ export function createModelDownloadController(options: ControllerOptions): Model
       rowSaved: rec.rowSaved,
       error: rec.error ? { ...rec.error } : null,
       stoppedForStrict: latch,
+      pauseFailed: rec.phase === 'failed' && rec.pauseFailed,
     };
   }
 

@@ -680,6 +680,19 @@ describe('modelHubMachine', () => {
       actor.stop();
     });
 
+    it('H9b: a finished restore goes straight to verifying; a bad file stops at the verify error', async () => {
+      const api = makeApi({ verifyDownload: jest.fn(() => false) });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: null, finished: true } as never);
+      await waitFor(actor, (s) => s.matches('failed'), { timeout: 3000 });
+      expect(actor.getSnapshot().context.error?.code).toBe('verify');
+      expect(api.checkNetwork).not.toHaveBeenCalled();
+      expect(api.deleteOrphanedModelFiles).not.toHaveBeenCalled();
+      expect(api.deletePartialFile).toHaveBeenCalledTimes(1);
+      expect(api.startDownload).not.toHaveBeenCalled();
+      actor.stop();
+    });
+
     it('restored pause with no pause state stays paused until RESUME starts fresh', async () => {
       const api = makeApi({ verifyDownload: jest.fn(() => true) });
       const actor = createActor(modelHubMachine, { input: { api } }).start();
@@ -1162,6 +1175,29 @@ describe('modelHubMachine', () => {
       expect(api.clearDownloadState).not.toHaveBeenCalled();
       actor.send({ type: 'IMPORT_SMOKE_OK' });
       expect(actor.getSnapshot().matches('complete')).toBe(true);
+      await until(() => api.clearDownloadState.mock.calls.length > 0);
+      expect(api.clearDownloadState).toHaveBeenCalledTimes(1);
+      actor.stop();
+    });
+
+    it('H8: after a disk-full RETRY nulls the hub model, picking another model still abandons the controller record', async () => {
+      // Opus r1 MINOR 2: the check must read the controller's record too, or the
+      // held `failed` row for A survives and a later pause(B) throws WrongModelError.
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => 'offline' as const),
+        verifyDownload: jest.fn(() => false),
+      });
+      (api.checkNetwork as jest.Mock).mockResolvedValueOnce('wifi');
+      api.startDownload.mockRejectedValueOnce(new Error('ENOSPC: no space left on device'));
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'fast-light' });
+      await waitFor(actor, (s) => s.matches('failed'), { timeout: 3000 });
+      actor.send({ type: 'RETRY' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      expect(actor.getSnapshot().context.modelId).toBeNull();
+      await until(() => api.downloads.snapshot().modelId === 'fast-light');
+      api.clearDownloadState.mockClear();
+      actor.send({ type: 'SELECT_MODEL', modelId: 'smarter-slower' });
       await until(() => api.clearDownloadState.mock.calls.length > 0);
       expect(api.clearDownloadState).toHaveBeenCalledTimes(1);
       actor.stop();

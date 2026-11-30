@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { useTheme } from '@/hooks/use-theme';
 import { getModelId } from '@/lib/entityStorage';
 import { smokeTestSettled, type ModelHubApi } from '@/machines/modelHubMachine';
-import type { CuratedModelId } from '@/catalog/modelManifest';
+import { MODEL_CATALOG, type CuratedModelId } from '@/catalog/modelManifest';
 
 export default function ModelHubStackLayout() {
   const router = useRouter();
@@ -39,9 +39,28 @@ export default function ModelHubStackLayout() {
         const row = snapshot.row;
         const source = row ? { modelId: row.modelId, status: row.status, pauseState: snapshot.pauseState } : null;
         let restoreState: ModelHubRestoreState | null;
+        let recordedFailed = false;
         if (snapshot.phase === 'active' && snapshot.modelId) {
           // A transfer is running in this process: attach to it, no network check (H9).
           restoreState = { modelId: snapshot.modelId, status: 'downloading', pauseState: snapshot.pauseState, live: true };
+        } else if (snapshot.phase === 'failed' && !snapshot.pauseFailed && snapshot.modelId) {
+          // The transfer failed while no hub was open; its row still says `downloading`.
+          // Record the failure as an open hub's `failed` does, so it is not restored as a
+          // live continuation (which could restart it on Wi-Fi unasked, or show a stale
+          // error). A disk-full partial is deleted, as the hub does (P12).
+          const failedId = snapshot.modelId;
+          const failedModel = MODEL_CATALOG.find((m) => m.id === failedId);
+          if (snapshot.error?.code === 'disk-full' && failedModel) {
+            createModelHubApi(downloads).deletePartialFile(failedModel.filename);
+          }
+          try {
+            await downloads.record(failedId, 'failed');
+          } catch (cause) {
+            console.warn('[model-hub] could not record a download that failed while the hub was closed', cause);
+          }
+          if (cancelled) return;
+          restoreState = null;
+          recordedFailed = true;
         } else if (snapshot.phase === 'completed' && snapshot.modelId) {
           // The file finished while no hub was open: verify it (H9b).
           restoreState = {
@@ -57,7 +76,7 @@ export default function ModelHubStackLayout() {
         if (restoreState) {
           setRestore(restoreState);
           router.replace('/model-hub/download' as Href);
-        } else if (row && row.status !== 'idle' && row.status !== 'failed') {
+        } else if (!recordedFailed && row && row.status !== 'idle' && row.status !== 'failed') {
           // A saved install this bundle cannot restore (removed model, unknown
           // status), or a smoke-testing marker for a model already committed.
           try {
