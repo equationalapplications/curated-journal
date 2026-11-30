@@ -1801,13 +1801,14 @@ when the transfer fails while it is pausing. Then, unless its file
 turns out to be complete (R8 step 1), the app warns before the
 switch:
 
-> **This download can't be kept**
-> Curated Journal can't keep this download so that it continues later.
-> If you turn on strict privacy now, Curated Journal throws away what it
-> downloaded so far, and the download starts over the next time you
-> get a model. If you cancel, strict privacy stays off, and the
-> download starts over the next time you open the model hub.
+> **This download can't be paused**
+> Turning on strict privacy now deletes what has downloaded so far; you
+> can download the model again later. If you cancel, strict privacy
+> stays off and the download waits in the model hub, where it will
+> start over.
 > [Cancel] [Turn on and remove]
+
+(Copy as tightened and approved by the owner, 2026-11-30.)
 
 - **Only a transfer that was live at Turn on is warned about** (owner,
   2026-11-27). Only the pause shows whether it can be kept, so the
@@ -3262,6 +3263,19 @@ encodes it.
     then say that the download waits in the model hub.
     **Answer:** The alternative. INTENT's words are followed.
     *Encoded in:* INTENT check item 8, R10g.
+- **Owner review of the cuts' decisions, 2026-11-30.** The PR listed
+  four decisions from the 2026-11-27 cuts for the owner's eye.
+  - *R10g's warning copy:* approved with tightened wording ("This
+    download can't be paused", same meaning, buttons unchanged).
+    *Encoded in:* R10g.
+  - *What the strict sweep deletes:* approved as specified (partials
+    of `paused` rows with no resume data, of `failed` rows with or
+    without it, of `downloading` rows with nothing running, and with
+    no row; complete uninstalled catalog files are kept). *Encoded
+    in:* "The strict sweep".
+  - *When it runs:* only as step 6 of a switch to strict, as
+    specified. *Encoded in:* "The strict sweep", "It runs only there".
+  - *The layout wait and the hub hold:* kept, settled by question 7.
 - **Owner rulings, 2026-11-30 — questions 2, 5 and 7.** Raised
   2026-11-23 (2 and 5) and in the review of "While a switch runs" (7),
   kept as asked, with the notes of 2026-11-27 below them.
