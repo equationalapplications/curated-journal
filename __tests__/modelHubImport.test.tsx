@@ -8,9 +8,19 @@ jest.mock('@/hooks/use-color-scheme', () => ({
 const mockSend = jest.fn();
 const mockClearRow = jest.fn();
 const mockReadRow = jest.fn();
+const mockRowSaved = { value: true };
 jest.mock('@/hooks/useModelHub', () => ({
-  useModelHub: () => ({ send: mockSend, stateValue: 'customImport', clearDownloadState: mockClearRow,
-    readDownloadModelId: () => mockReadRow(),
+  useModelHub: () => ({
+    send: mockSend,
+    stateValue: 'customImport',
+    abandonDownload: async () => {
+      await mockClearRow();
+      return { rowSaved: mockRowSaved.value };
+    },
+    readDownloadRow: async () => {
+      const row = await mockReadRow();
+      return typeof row === 'string' ? { modelId: row, status: 'paused' } : (row ?? null);
+    },
   }),
 }));
 
@@ -109,6 +119,7 @@ describe('model-hub custom import', () => {
     jest.clearAllMocks();
     mockOrder.length = 0;
     mockReadRow.mockResolvedValue(null);
+    mockRowSaved.value = true;
     mockSmokeTest.mockResolvedValue({ ok: true });
     mockClearRow.mockImplementation(async () => {
       mockOrder.push('clear-row');
@@ -279,6 +290,16 @@ describe('model-hub custom import', () => {
       });
     });
 
+    it('spares only a paused row: any other status frees its partial in the pre-copy sweep', async () => {
+      for (const status of ['downloading', 'failed', 'smoke-testing', 'smoke-failed']) {
+        mockDeleteOrphans.mockClear();
+        mockReadRow.mockResolvedValueOnce({ modelId: 'fast-light', status });
+        await pressImport();
+        await waitFor(() => expect(mockDeleteOrphans).toHaveBeenCalled());
+        expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBeNull();
+      }
+    });
+
     it('leaves the file and row untouched when the smoke test fails', async () => {
       mockSmokeTest.mockResolvedValue({ ok: false });
       await pressImport();
@@ -312,6 +333,14 @@ describe('model-hub custom import', () => {
 
     it('keeps the file in the only sweep when the row clear fails', async () => {
       mockClearRow.mockRejectedValue(new Error('db down'));
+      await pressImport();
+      await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_SMOKE_OK' })));
+      expect(mockDeleteOrphans).toHaveBeenCalledTimes(1);
+      expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBe('fast-light');
+    });
+
+    it('treats a clear that did not land (rowSaved false) like a failed clear: the sweep keeps the file', async () => {
+      mockRowSaved.value = false;
       await pressImport();
       await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_SMOKE_OK' })));
       expect(mockDeleteOrphans).toHaveBeenCalledTimes(1);
