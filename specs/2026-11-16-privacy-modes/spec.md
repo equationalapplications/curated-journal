@@ -443,7 +443,10 @@ ignores a model pick, `RESUME`, and `RETRY` with a pause state).
   row's.** The hub's orphan sweep (`deleteOrphanedModelFiles` in
   `createModelHubApi`, run when `checkingExisting` starts) spares
   `keepModelId`, which is the machine's `context.modelId` (the restored row's model, whatever its status, or the picked model, after `SELECT_MODEL` directly or through `retiringCurrent`), and the model of a
-  `paused` saved row. An unreadable row skips the sweep. It does not
+  `paused` saved row. An unreadable row skips the sweep, and so does a
+  row whose last write or clear did not land (`snapshot().rowSaved`
+  false; `readDownloadRow()` rejects then too, so the import sweep
+  skips as well). It does not
   cover dead partials under strict (R8, "The strict sweep"). A
   partial with no row is freed only by the next such sweep
   (accepted).
@@ -519,7 +522,7 @@ that spec's.
   attaches to it: no pause, no network check, no second transfer
   (H9). When the transfer finished while the hub was closed, the
   layout restores with `finished: true` and the hub goes to the file
-  check (H9b). An attach that finds the transfer gone goes to the
+  check (`verifying`, H9b). An attach that finds the transfer gone goes to the
   network check (`NOT_LIVE`).
 - **DC6 — The strict hooks, built and not yet called.**
   `stopForStrict()` stops a running transfer (the row is saved `paused`
@@ -2211,8 +2214,10 @@ plugins or permissions.
   Step 2 adds only the rows of Step 2 machine changes. Four of them
   narrow one of #133's hub rows under a guard, and change nothing
   about that row otherwise: M7 (H10, for a `paused` row with no pause
-  state), M8 (the not-verified exits of `checkingExisting`, H9b's
-  included, in strict), M14 (`SELECT_MODEL`, H8, in strict) and M15
+  state), M8 (the not-verified exits of `checkingExisting`, in
+  strict; H9b no longer passes through them — #133 now routes a
+  finished restore to `verifying`, whose not-verified exit is `failed`
+  with no network check, so it needs no strict branch), M14 (`SELECT_MODEL`, H8, in strict) and M15
   (`RESUME`, H5, in strict; it also narrows `failed`'s `RETRY` with a
   pause state, which #133 gives no row and leaves as #125 has it,
   BL1). The hub layout gains one wait before its
