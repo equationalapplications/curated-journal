@@ -353,8 +353,11 @@ hardware enters the journal only through the engine, under the same mode
 rules as knowledge leaving. The user can stay in strict privacy forever
 and lose nothing the journal does today.
 
-Any out-of-file copy this app creates is named in this file with its
-retention. OKF exports the user takes are the user's own files; the app
+Any out-of-file copy of the journal this app creates is named here, by
+kind, with its retention. Import staging and direct-save staging live
+only for the operation that made them. Share-sheet staging and any copy
+a crash leaves behind are swept at the next export or the next app
+launch. OKF exports the user takes are the user's own files; the app
 keeps no other copy of the journal outside its database.
 
 *Why:* the product's founding claim is that private notes do not belong
