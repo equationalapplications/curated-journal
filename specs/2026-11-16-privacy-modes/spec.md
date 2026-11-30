@@ -9,8 +9,10 @@ The text as it stood before the shrink converged in Opus review on
 rulings of 2026-11-27 then cut the switch to strict down: R8 has no
 pre-check, and Cancel on R10g's warning starts nothing (R8, R10g;
 Resolved questions). The
-shrunk text is in review and has not converged; it stays Draft until
-it has. ROADMAP Step 1 (BINDING).
+shrunk text converged in review on 2026-11-27 (Sonnet-high, then
+Opus-high), and the owner answered the last open questions on
+2026-11-30. It stays Draft until the owner approves it. ROADMAP Step 1
+(BINDING).
 
 How this spec moves (INTENT "How changes are made", item 1, followed
 literally — owner ruling 2026-11-16; AGENTS.md lifecycle):
@@ -25,13 +27,11 @@ literally — owner ruling 2026-11-16; AGENTS.md lifecycle):
   `Implemented`. A cleanup commit in this pull request then deletes
   `plan.md` and `LEDGER.md`, and only after that does the pull request
   leave draft. On-device checks never hold any of these steps.
-- Three questions are open for the owner (Open questions for the owner,
-  at the end): numbers 2, 5 and 7 of the eight raised since this spec
-  moved onto #133. Each carries a
-  recommended default. The other five were settled by the owner's
-  rulings of 2026-11-27, and the two raised earlier in review were
-  answered on 2026-11-21 (Resolved questions). Step 2 waits on the
-  owner's approval of this spec.
+- No questions are open. Of the eight raised since this spec moved
+  onto #133, five were settled by the owner's rulings of 2026-11-27
+  and the last three (2, 5 and 7) on 2026-11-30; the two raised
+  earlier in review were answered on 2026-11-21 (Resolved questions).
+  Step 2 waits on the owner's approval of this spec.
 
 How to read it: what PR #125 and PR #133 already do is described once,
 in **Baseline** (items BL1–BL11 for #125, DC1–DC8 for #133). Every
@@ -1212,6 +1212,12 @@ refused its download. So, for R8 and R9 alike:
   waiting state runs on through steps 2 and 3 and the sweep.
   - A waiting state cannot be dismissed: it has no buttons, and a
     scrim tap or the back button does nothing.
+  - Step 1's waiting state shows a spinner and "Stopping the model
+    download…"; when it has run 5 s it adds the line "This can take up
+    to a minute." When step 1's snapshot showed nothing live, it reads
+    "Turning on strict privacy…" instead, with the same 5 s line. The
+    later waiting states read "Turning on strict privacy…" (owner,
+    2026-11-30, question 5).
   - The confirmation and the warning keep their Cancel, and
     dismissing either still counts as Cancel. Cancel on the
     confirmation ends the switch and closes the sheet. Cancel on
@@ -1237,7 +1243,6 @@ refused its download. So, for R8 and R9 alike:
     opens. On iOS a modal presented while another closes is the
     failure R6 notes for the share sheet, so the plan orders the two,
     and an on-device check covers it.
-  - What a waiting state says is the plan's (Open questions, 5).
 - **The sheet is a screen asking first (R4). Two rules in state are
   the guarantee.**
   - *No hub loads under a switch.* The hub layout
@@ -2954,9 +2959,9 @@ status line, un-drafting or cleanup (AGENTS.md):
       launch-time listeners, before and after #119. This is evidence
       for #119.
 
-## Resolved questions (2026-11-16 to 2026-11-27)
+## Resolved questions (2026-11-16 to 2026-11-30)
 
-The owner answered these on 2026-11-16, 2026-11-21 and 2026-11-27; the
+The owner answered these on 2026-11-16, 2026-11-21, 2026-11-27 and 2026-11-30; the
 entry on #133 also records the owner's direction of 2026-11-23. Each
 question is kept as it was asked, with the answer and where the spec
 encodes it.
@@ -3257,72 +3262,58 @@ encodes it.
     then say that the download waits in the model hub.
     **Answer:** The alternative. INTENT's words are followed.
     *Encoded in:* INTENT check item 8, R10g.
+- **Owner rulings, 2026-11-30 — questions 2, 5 and 7.** Raised
+  2026-11-23 (2 and 5) and in the review of "While a switch runs" (7),
+  kept as asked, with the notes of 2026-11-27 below them.
+  - **2 — `rowSaved: false` from `stopForStrict()` or `abandon()`.** Default:
+    go on silently; the controller writes the row again (DC7) and M8
+    makes a leftover row safe. Alternative: a message, or blocking the
+    switch.
+    **Answer (owner, 2026-11-30):** The default. The switch goes on silently, and a warning is logged. The download is stopped either way and the latch refuses any start; only the saved row may be stale, and the controller writes it again (DC7). The strict sweep reads the controller's snapshot (S2), not the saved row, so it is not skipped by BL9's `rowSaved` guard: after `abandon()` the user chose remove, and a stale `paused` row left on disk is made safe by the resume sink guard (BL8), which starts fresh over a missing partial.
+    *Encoded in:* already, since the text assumed this default: DC7, R10g's `park()` and `abandon()` outcomes, BL8, BL9, "The strict sweep" (S2).
+  - **5 — What the dialog shows while R8 step 1 runs** (60 s worst case
+    under #133's bounds). Default: left to the plan. If the owner wants
+    specific copy, it belongs in R8.
+    **Answer (owner, 2026-11-30):** Specified here, not left to the plan. Step 1's waiting state shows a spinner and "Stopping the model download…" with no buttons; after 5 s it adds the line "This can take up to a minute." When step 1's snapshot showed nothing live, the waiting state reads "Turning on strict privacy…" instead.
+    *Encoded in:* R8, "While a switch runs" (One sheet).
+  - **7 — The whole app waits while a switch runs.** From the tap until
+    the switch ends, one sheet covers every screen, the journal
+    included, and its waiting states cannot be dismissed (R8, "While a
+    switch runs"). That is normally well under a second. The worst case
+    needs a stuck database or a stuck pause: about 70 s before the
+    confirmation shows (question 6), 60 s for step 1 (question 5), and
+    up to 30 s more after Cancel or Turn on and remove on R10g's
+    warning. The owner's ruling that #133's "Pausing…" screen has no
+    buttons covers one hub screen, not the whole app. Default: as
+    specified. Alternative: show the wait only where the switch was
+    started and leave the rest of the app usable. The two rules in
+    state still hold then (no hub loads under a switch; a mounted hub
+    is held), but R10g's warning would have to appear over whatever
+    screen the user had moved to.
+    **Answer (owner, 2026-11-30):** The default, as specified: one sheet over every screen, the journal included, that cannot be dismissed while it waits.
+    *Encoded in:* R8, "While a switch runs".
+
+  Notes on the open questions, added 2026-11-27. The questions stand as
+  asked.
+
+  - Question 2 says M8 makes a leftover row safe. That holds when the
+    hub next opens under strict. If the user steps out before any hub
+    has opened, the row restores as a Standard continuation, through
+    the network check (R9).
+  - Question 7 counted its worst case before the rulings of 2026-11-27.
+    Nothing waits before the confirmation now (question 6 is settled),
+    and Cancel's wait is one row write. What is left is 60 s for step 1
+    (question 5) and, after it, at most a row write, the mode save and
+    the sweep's wait for the smoke test and its reads. As a fact, after
+    step 1 the worst case is up to 20 s for `park()` or `abandon()`, and
+    up to about 40 s for the sweep: 10 s for `smokeTestSettled()`, 10 s
+    for `load()`, then 10 s and 10 s for the two reads. The mode save has
+    no bound. `load()` queues behind the controller's FIFO.
+  - Step 1's snapshot can miss a start that is still inside
+    `save('downloading')`. Then no warning shows and the seconds-old
+    partial is swept. This is harmless and accepted.
 
 ## Open questions for the owner
 
-The two raised in review (2026-11-16) were answered on 2026-11-21
-(see the owner ruling under Resolved questions):
-
-- **Strict copy on iOS before #119.** The on-screen strict copy stays
-  unqualified, with no iOS caveat. The caveat lives in the policy page
-  (R15) and the iOS downloads-off alert (R5), as already written.
-- **INTENT rule 9, paragraph 2.** No amendment is needed: no link opens
-  in any mode, so Standard's traffic is only the kinds ¶2 lists. A
-  download the user started that continues after reopening is read as
-  part of "model downloads the user starts".
-
-Eight questions have been raised since this spec moved onto #133: five
-on 2026-11-23 (1 to 5), and three in review after that (6 to 8). The
-owner's rulings of 2026-11-27 settled 1, 3, 4, 6 and 8, which are
-under Resolved questions as they were asked. Three are open: 2 and 5,
-the two bullets below, and 7. They keep their numbers and their
-wording.
-
-New, raised 2026-11-23 by the #133 rebase (each edit above assumes the
-recommended default):
-
-- **2 — `rowSaved: false` from `stopForStrict()` or `abandon()`.** Default:
-  go on silently; the controller writes the row again (DC7) and M8
-  makes a leftover row safe. Alternative: a message, or blocking the
-  switch.
-- **5 — What the dialog shows while R8 step 1 runs** (60 s worst case
-  under #133's bounds). Default: left to the plan. If the owner wants
-  specific copy, it belongs in R8.
-
-New, raised in the review of "While a switch runs" (the edits above
-assume the recommended default):
-
-- **7 — The whole app waits while a switch runs.** From the tap until
-  the switch ends, one sheet covers every screen, the journal
-  included, and its waiting states cannot be dismissed (R8, "While a
-  switch runs"). That is normally well under a second. The worst case
-  needs a stuck database or a stuck pause: about 70 s before the
-  confirmation shows (question 6), 60 s for step 1 (question 5), and
-  up to 30 s more after Cancel or Turn on and remove on R10g's
-  warning. The owner's ruling that #133's "Pausing…" screen has no
-  buttons covers one hub screen, not the whole app. Default: as
-  specified. Alternative: show the wait only where the switch was
-  started and leave the rest of the app usable. The two rules in
-  state still hold then (no hub loads under a switch; a mounted hub
-  is held), but R10g's warning would have to appear over whatever
-  screen the user had moved to.
-
-Notes on the open questions, added 2026-11-27. The questions stand as
-asked.
-
-- Question 2 says M8 makes a leftover row safe. That holds when the
-  hub next opens under strict. If the user steps out before any hub
-  has opened, the row restores as a Standard continuation, through
-  the network check (R9).
-- Question 7 counted its worst case before the rulings of 2026-11-27.
-  Nothing waits before the confirmation now (question 6 is settled),
-  and Cancel's wait is one row write. What is left is 60 s for step 1
-  (question 5) and, after it, at most a row write, the mode save and
-  the sweep's wait for the smoke test and its reads. As a fact, after
-  step 1 the worst case is up to 20 s for `park()` or `abandon()`, and
-  up to about 40 s for the sweep: 10 s for `smokeTestSettled()`, 10 s
-  for `load()`, then 10 s and 10 s for the two reads. The mode save has
-  no bound. `load()` queues behind the controller's FIFO.
-- Step 1's snapshot can miss a start that is still inside
-  `save('downloading')`. Then no warning shows and the seconds-old
-  partial is swept. This is harmless and accepted.
+None open. Questions 2, 5 and 7 were answered on 2026-11-30 (see
+Resolved questions).
