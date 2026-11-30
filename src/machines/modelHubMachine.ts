@@ -296,7 +296,9 @@ export const modelHubMachine = setup({
               // (e.g. kept by LEAVE_WAITING): it would otherwise resume later.
               ({ context, event }) => {
                 if (context.modelId && context.modelId !== event.modelId) {
-                  void context.api.clearDownloadState().catch(() => undefined);
+                  void context.api.clearDownloadState().catch((cause) =>
+                    console.warn('[model-hub] could not clear the abandoned download row', cause),
+                  );
                 }
               },
               assign({
@@ -315,7 +317,9 @@ export const modelHubMachine = setup({
               // (e.g. kept by LEAVE_WAITING): it would otherwise resume later.
               ({ context, event }) => {
                 if (context.modelId && context.modelId !== event.modelId) {
-                  void context.api.clearDownloadState().catch(() => undefined);
+                  void context.api.clearDownloadState().catch((cause) =>
+                    console.warn('[model-hub] could not clear the abandoned download row', cause),
+                  );
                 }
               },
               assign({

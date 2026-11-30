@@ -1185,6 +1185,29 @@ describe('modelHubMachine', () => {
       actor.stop();
     });
 
+    it('a failed SELECT_MODEL row clear is warned, not silently discarded', async () => {
+      // CodeRabbit minor (round 3): the fire-and-forget clear must follow the
+      // codebase's best-effort pattern — swallow AND warn — so a failed clear
+      // that leaves an abandoned row behind is at least visible in the logs.
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const api = makeApi({
+        checkNetwork: jest.fn(async () => 'offline' as const),
+        clearDownloadState: jest.fn(async () => {
+          throw new Error('db down');
+        }),
+      });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: null });
+      await waitFor(actor, (s) => s.matches('awaitingWifi'), { timeout: 3000 });
+      // The clear fires on SELECT_MODEL from the list, not from awaitingWifi.
+      actor.send({ type: 'LEAVE_WAITING' });
+      await waitFor(actor, (s) => s.matches('selecting'), { timeout: 3000 });
+      actor.send({ type: 'SELECT_MODEL', modelId: 'smarter-slower' });
+      await until(() => warn.mock.calls.some((c) => String(c[0]).includes('clear the abandoned')));
+      warn.mockRestore();
+      actor.stop();
+    });
+
     it('LEAVE_WAITING then re-selecting the same model resumes with its resume data', async () => {
       let net: 'offline' | 'wifi' = 'offline';
       const api = makeApi({ checkNetwork: jest.fn(async () => net) });
