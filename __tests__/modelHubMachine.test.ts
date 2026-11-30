@@ -680,6 +680,19 @@ describe('modelHubMachine', () => {
       actor.stop();
     });
 
+    it('H9b: a finished restore goes straight to verifying; a bad file stops at the verify error', async () => {
+      const api = makeApi({ verifyDownload: jest.fn(() => false) });
+      const actor = createActor(modelHubMachine, { input: { api } }).start();
+      actor.send({ type: 'RESTORE_DOWNLOAD', modelId: 'fast-light', status: 'downloading', pauseState: null, finished: true } as never);
+      await waitFor(actor, (s) => s.matches('failed'), { timeout: 3000 });
+      expect(actor.getSnapshot().context.error?.code).toBe('verify');
+      expect(api.checkNetwork).not.toHaveBeenCalled();
+      expect(api.deleteOrphanedModelFiles).not.toHaveBeenCalled();
+      expect(api.deletePartialFile).toHaveBeenCalledTimes(1);
+      expect(api.startDownload).not.toHaveBeenCalled();
+      actor.stop();
+    });
+
     it('restored pause with no pause state stays paused until RESUME starts fresh', async () => {
       const api = makeApi({ verifyDownload: jest.fn(() => true) });
       const actor = createActor(modelHubMachine, { input: { api } }).start();

@@ -162,6 +162,19 @@ async function runSmokeTestAndCommit(
   return result;
 }
 
+/**
+ * Fire-and-forget `abandon()` from a synchronous action: best effort, but a
+ * clear that did not land (or rejected) is logged, never silently dropped.
+ */
+function abandonAndWarn(api: ModelHubApi): void {
+  void api.downloads
+    .abandon()
+    .then((result) => {
+      if (!result?.rowSaved) console.warn('[model-hub] could not clear the abandoned download row');
+    })
+    .catch((cause) => console.warn('[model-hub] could not clear the abandoned download row', cause));
+}
+
 function recordSmokeFailure(api: ModelHubApi, model: CuratedModel): Promise<void> {
   return api.downloads.record(model.id, 'smoke-failed').then(
     () => undefined,
@@ -270,7 +283,6 @@ export const modelHubMachine = setup({
         input: {
           api: ModelHubApi;
           modelId: CuratedModelId;
-          pauseState: DownloadPauseStateRecord | null;
           continuation: boolean;
         };
       }): Promise<PauseResult> => {
@@ -279,7 +291,8 @@ export const modelHubMachine = setup({
         // the controller would save a `paused` row and trap the user in a
         // download they never started.
         if (!input.continuation) {
-          return { kind: 'paused', pauseState: input.pauseState, strict: false, rowSaved: false };
+          // rowSaved: true means "no write was asked for", as for a held strict result (H3).
+          return { kind: 'paused', pauseState: null, strict: false, rowSaved: true };
         }
         return input.api.downloads.pause(input.modelId);
       },
@@ -339,12 +352,7 @@ export const modelHubMachine = setup({
               // (e.g. kept by LEAVE_WAITING): it would otherwise resume later.
               ({ context, event }) => {
                 if (context.modelId && context.modelId !== event.modelId) {
-                  void context.api.downloads.abandon().then(
-                    ({ rowSaved }) => {
-                      if (!rowSaved) console.warn('[model-hub] could not clear the abandoned download row');
-                    },
-                    (cause) => console.warn('[model-hub] could not clear the abandoned download row', cause),
-                  );
+                  abandonAndWarn(context.api);
                 }
               },
               assign({
@@ -363,12 +371,7 @@ export const modelHubMachine = setup({
               // (e.g. kept by LEAVE_WAITING): it would otherwise resume later.
               ({ context, event }) => {
                 if (context.modelId && context.modelId !== event.modelId) {
-                  void context.api.downloads.abandon().then(
-                    ({ rowSaved }) => {
-                      if (!rowSaved) console.warn('[model-hub] could not clear the abandoned download row');
-                    },
-                    (cause) => console.warn('[model-hub] could not clear the abandoned download row', cause),
-                  );
+                  abandonAndWarn(context.api);
                 }
               },
               assign({
@@ -666,7 +669,6 @@ export const modelHubMachine = setup({
         input: ({ context }) => ({
           api: context.api,
           modelId: context.modelId as CuratedModelId,
-          pauseState: context.pauseState,
           continuation: context.continuation,
         }),
         onDone: [
@@ -860,7 +862,7 @@ export const modelHubMachine = setup({
               if (context.modelId && context.modelId !== context.currentModelId) {
                 context.api.deletePartialFile(getCuratedModel(context.modelId).filename);
               }
-              void context.api.downloads.abandon().catch(() => undefined);
+              abandonAndWarn(context.api);
             },
             assign({ modelId: null, error: null, smokeKilled: false }),
           ],
@@ -875,7 +877,7 @@ export const modelHubMachine = setup({
           actions: ({ context, event }) => {
             if (event.retirePath) void context.api.deleteModelFile(event.retirePath);
             // A saved row for an abandoned curated download must not outlive the import.
-            void context.api.downloads.abandon().catch(() => undefined);
+            abandonAndWarn(context.api);
           },
         },
         IMPORT_FAILED: {
