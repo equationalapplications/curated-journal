@@ -128,9 +128,26 @@ module.exports = defineConfig([
     },
   },
   {
-    // Event-log rule (INTENT): the app never forgets/erases. Scoped to src/**;
-    // no-restricted-syntax is restated with the Hermes entry because a later
-    // flat-config entry for the same rule replaces the earlier one.
+    // Notes must render through NoteMarkdown, which forces markdownRules (no
+    // remote image fetch, INTENT rule 9). Importing the library directly
+    // would silently bring back the default image rule.
+    //
+    // This global block must stay BEFORE the src/** block below: in flat
+    // config the LAST matching entry for a rule wins, so src files resolve
+    // no-restricted-imports to the src block's set (markdown + the engine
+    // packages). An earlier review round had the order backwards and the
+    // engine import ban was silently dead in src/** — the EraseReport fixture
+    // in __tests__/eventLogLintRules.test.ts pins the working order.
+    files: ['**/*.{js,jsx,ts,tsx,mjs,cjs}'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: MD_PATHS, patterns: MD_PATTERNS }],
+    },
+  },
+  {
+    // Event-log rule (INTENT): the app never forgets/erases. Scoped to src/**.
+    // Must stay AFTER the global markdown block (a later flat-config entry
+    // replaces an earlier one for the same rule — same reason no-restricted-
+    // syntax is restated after the Hermes entry above).
     files: ['src/**'],
     rules: {
       'no-restricted-imports': [
@@ -143,17 +160,6 @@ module.exports = defineConfig([
         { property: 'erase', message: EVENT_LOG_MSG },
       ],
       'no-restricted-syntax': ['error', ...SRC_SYNTAX, ...RUN_PRUNE_SYNTAX],
-    },
-  },
-  {
-    // Notes must render through NoteMarkdown, which forces markdownRules (no
-    // remote image fetch, INTENT rule 9). Importing the library directly
-    // would silently bring back the default image rule. The src/** block above
-    // restates this option set (flat config replaces a rule's options) with
-    // the engine bans added.
-    files: ['**/*.{js,jsx,ts,tsx,mjs,cjs}'],
-    rules: {
-      'no-restricted-imports': ['error', { paths: MD_PATHS, patterns: MD_PATTERNS }],
     },
   },
   {

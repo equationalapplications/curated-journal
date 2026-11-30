@@ -20,6 +20,10 @@ const MUST_FLAG = [
   'const { runPrune: p } = useWikiMaintenance()',
   'const { runPrune } = w; ids.forEach(runPrune)',
   "import { useWikiForget } from '@equationalapplications/expo-llm-wiki'",
+  // Not covered by any no-restricted-syntax selector: only the engine-package
+  // import ban can flag this one. It caught the src/** block's ban being dead
+  // (a later global markdown block replaced the rule for src files).
+  "import { EraseReport } from '@equationalapplications/core-llm-wiki'",
   'w.forget(1)',
   "w['erase']()",
   'function f(){ const { runPrune } = w; return runPrune }',
