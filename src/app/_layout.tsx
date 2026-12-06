@@ -10,6 +10,7 @@ import { WikiProvider } from '@equationalapplications/expo-llm-wiki';
 import type { LLMProvider, WikiMemory } from '@equationalapplications/core-llm-wiki';
 import { bootstrapWiki } from '@/services/wikiBootstrap';
 import { File } from 'expo-file-system';
+import { useLaunchStagingSweep } from '@/lib/stagingSweep';
 import { getModelPath, getModelId, clearModelPath } from '@/lib/entityStorage';
 import { createLlamaProvider } from '@/lib/llamaProvider';
 import { createMockLlmProvider } from '@/lib/mockLlmProvider';
@@ -17,6 +18,7 @@ import { adoptCachedModel, devLlmMode } from '@/lib/devModel';
 import { MODEL_CATALOG } from '@/catalog/modelManifest';
 import { AppReadyProvider } from '@/contexts/AppReadyContext';
 import { JournalProvider } from '@/contexts/JournalContext';
+import { JournalSaveQueueProvider } from '@/contexts/JournalSaveQueueContext';
 import { CitationNavigationProvider } from '@/contexts/CitationNavigationContext';
 import { LlmProvider } from '@/contexts/LlmContext';
 import { ModelHubCompletionProvider } from '@/contexts/ModelHubCompletionContext';
@@ -27,6 +29,7 @@ import { Colors } from '@/constants/theme';
 type Phase = 'loading' | 'needsModelHub' | 'ready';
 
 export default function RootLayout() {
+  useLaunchStagingSweep();
   const [phase, setPhase] = useState<Phase>('loading');
   const [wiki, setWiki] = useState<WikiMemory | null>(null);
   const [entityId, setEntityId] = useState<string | null>(null);
@@ -83,9 +86,8 @@ export default function RootLayout() {
     const model = MODEL_CATALOG.find((entry) => entry.id === modelId);
     const provider = createLlamaProvider({
       modelPath,
-      contextSize: model?.llamaConfig.contextSize,
-      nGpuLayers: model?.llamaConfig.nGpuLayers,
-      useMlock: model?.llamaConfig.useMlock,
+      llamaConfig: model?.llamaConfig,
+      minComfortableRamBytes: model?.minComfortableRamBytes,
     });
     const boot = await bootstrapWiki(provider);
     setWiki(boot.wiki);
@@ -178,7 +180,9 @@ export default function RootLayout() {
                     <LlmProvider provider={llmProvider}>
                       <JournalWikiProvider wiki={wiki} entityId={entityId}>
                         <JournalProvider entityId={entityId}>
-                          <CitationNavigationProvider>{stack}</CitationNavigationProvider>
+                          <JournalSaveQueueProvider>
+                            <CitationNavigationProvider>{stack}</CitationNavigationProvider>
+                          </JournalSaveQueueProvider>
                         </JournalProvider>
                       </JournalWikiProvider>
                     </LlmProvider>

@@ -6,8 +6,22 @@ jest.mock('@/hooks/use-color-scheme', () => ({
 }));
 
 const mockSend = jest.fn();
+const mockClearRow = jest.fn();
+const mockReadRow = jest.fn();
+const mockRowSaved = { value: true };
 jest.mock('@/hooks/useModelHub', () => ({
-  useModelHub: () => ({ send: mockSend, stateValue: 'customImport' }),
+  useModelHub: () => ({
+    send: mockSend,
+    stateValue: 'customImport',
+    abandonDownload: async () => {
+      await mockClearRow();
+      return { rowSaved: mockRowSaved.value };
+    },
+    readDownloadRow: async () => {
+      const row = await mockReadRow();
+      return typeof row === 'string' ? { modelId: row, status: 'paused' } : (row ?? null);
+    },
+  }),
 }));
 
 jest.mock('@/contexts/ModelHubCompletionContext', () => ({
@@ -29,10 +43,13 @@ jest.mock('expo-document-picker', () => ({
 // Expo SDK 57 and the screen awaits it, so the mock resolves on a later tick
 // rather than synchronously — that is what makes the ordering test meaningful.
 const mockCopy = jest.fn();
+const mockDelete = jest.fn();
 const mockOrder: string[] = [];
 jest.mock('expo-file-system', () => {
   class File {
     uri: string;
+    exists = true;
+    delete = () => mockDelete(this.uri);
     constructor(target: { uri: string } | string, name?: string) {
       this.uri = name === undefined ? String(target) : `${(target as { uri: string }).uri}/${name}`;
     }
@@ -58,8 +75,19 @@ const mockGetModelPath = jest.fn();
 const mockSetModelPath = jest.fn();
 jest.mock('@/lib/entityStorage', () => ({
   getModelPath: () => mockGetModelPath(),
-  setModelPath: (path: string) => mockSetModelPath(path),
+  setModelPath: (path: string) => {
+    mockOrder.push('identity-commit');
+    return mockSetModelPath(path);
+  },
   setModelId: jest.fn(async () => undefined),
+}));
+
+const mockDeleteOrphans = jest.fn();
+jest.mock('@/services/modelFiles', () => ({
+  deleteOrphanedCuratedModelFiles: (...args: unknown[]) => {
+    mockOrder.push('orphans');
+    mockDeleteOrphans(...args);
+  },
 }));
 
 import ModelHubImportScreen from '@/app/model-hub/import';
@@ -90,7 +118,35 @@ describe('model-hub custom import', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockOrder.length = 0;
+    mockReadRow.mockResolvedValue(null);
+    mockRowSaved.value = true;
     mockSmokeTest.mockResolvedValue({ ok: true });
+    mockClearRow.mockImplementation(async () => {
+      mockOrder.push('clear-row');
+    });
+  });
+
+  it('clears the download row before committing the model identity', async () => {
+    seedInstalledModel('file:///documents/old.gguf');
+    pickFile('fresh.gguf');
+
+    await pressImport();
+
+    await waitFor(() => expect(mockSend).toHaveBeenCalled());
+    expect(mockOrder.indexOf('clear-row')).toBeGreaterThan(-1);
+    expect(mockOrder.indexOf('clear-row')).toBeLessThan(mockOrder.indexOf('identity-commit'));
+  });
+
+  it('still imports when clearing the download row fails', async () => {
+    mockClearRow.mockRejectedValue(new Error('store down'));
+    seedInstalledModel('file:///documents/old.gguf');
+    pickFile('fresh.gguf');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await pressImport();
+
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_SMOKE_OK' })));
+    warn.mockRestore();
   });
 
   it('finishes copying the model before smoke testing it', async () => {
@@ -106,7 +162,21 @@ describe('model-hub custom import', () => {
     await pressImport();
 
     await waitFor(() => expect(mockSend).toHaveBeenCalled());
-    expect(mockOrder).toEqual(['copy-done', 'smoke']);
+    expect(mockOrder).toEqual(['orphans', 'copy-done', 'smoke', 'clear-row', 'identity-commit']);
+  });
+
+  it('cleans orphaned catalog files after the pick and before the copy', async () => {
+    seedInstalledModel('file:///documents/old.gguf');
+    pickFile('fresh.gguf');
+
+    await pressImport();
+
+    await waitFor(() => expect(mockSend).toHaveBeenCalled());
+    expect(mockDeleteOrphans).toHaveBeenCalledWith({
+      keepModelId: null,
+      currentModelPath: 'file:///documents/old.gguf',
+    });
+    expect(mockOrder.slice(0, 2)).toEqual(['orphans', 'copy-done']);
   });
 
   it('never writes the import over the file it is about to retire', async () => {
@@ -178,5 +248,113 @@ describe('model-hub custom import', () => {
     await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_FAILED' })));
     expect(mockSetModelPath).not.toHaveBeenCalled();
     expect(mockBack).toHaveBeenCalled();
+  });
+
+  it('deletes the copied file when the smoke test fails', async () => {
+    seedInstalledModel('file:///documents/old.gguf');
+    pickFile('fresh.gguf');
+    mockSmokeTest.mockResolvedValue({ ok: false });
+
+    await pressImport();
+
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_FAILED' })));
+    const dest = (mockCopy.mock.calls[0] as [string, string])[1];
+    expect(mockDelete).toHaveBeenCalledWith(dest);
+  });
+
+  it('deletes the copied file when the smoke test throws', async () => {
+    seedInstalledModel('file:///documents/old.gguf');
+    pickFile('fresh.gguf');
+    mockSmokeTest.mockRejectedValue(new Error('boom'));
+
+    await pressImport();
+
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_FAILED' })));
+    const dest = (mockCopy.mock.calls[0] as [string, string])[1];
+    expect(mockDelete).toHaveBeenCalledWith(dest);
+  });
+
+  describe('with a saved download row for model A', () => {
+    beforeEach(() => {
+      mockReadRow.mockResolvedValue('fast-light');
+      seedInstalledModel('file:///documents/old.gguf');
+      pickFile('fresh.gguf');
+    });
+
+    it('runs the pre-copy sweep keeping the saved download file', async () => {
+      await pressImport();
+      await waitFor(() => expect(mockSend).toHaveBeenCalled());
+      expect(mockDeleteOrphans.mock.calls[0][0]).toEqual({
+        keepModelId: 'fast-light',
+        currentModelPath: 'file:///documents/old.gguf',
+      });
+    });
+
+    it('spares only a paused row: any other status frees its partial in the pre-copy sweep', async () => {
+      for (const status of ['downloading', 'failed', 'smoke-testing', 'smoke-failed']) {
+        mockDeleteOrphans.mockClear();
+        mockReadRow.mockResolvedValueOnce({ modelId: 'fast-light', status });
+        await pressImport();
+        await waitFor(() => expect(mockDeleteOrphans).toHaveBeenCalled());
+        expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBeNull();
+      }
+    });
+
+    it('leaves the file and row untouched when the smoke test fails', async () => {
+      mockSmokeTest.mockResolvedValue({ ok: false });
+      await pressImport();
+      await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_FAILED' })));
+      expect(mockDeleteOrphans).toHaveBeenCalledTimes(1);
+      expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBe('fast-light');
+      expect(mockClearRow).not.toHaveBeenCalled();
+    });
+
+    it('leaves the file and row untouched when the copy fails', async () => {
+      mockCopy.mockImplementationOnce(() => {
+        throw new Error('disk full');
+      });
+      await pressImport();
+      await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_FAILED' })));
+      expect(mockDeleteOrphans).toHaveBeenCalledTimes(1);
+      expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBe('fast-light');
+      expect(mockClearRow).not.toHaveBeenCalled();
+    });
+
+    it('removes the file and clears the row once the import succeeds', async () => {
+      await pressImport();
+      await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_SMOKE_OK' })));
+      expect(mockClearRow).toHaveBeenCalled();
+      expect(mockDeleteOrphans).toHaveBeenCalledTimes(2);
+      expect(mockDeleteOrphans.mock.calls[1][0]).toEqual({
+        keepModelId: null,
+        currentModelPath: 'file:///documents/old.gguf',
+      });
+    });
+
+    it('keeps the file in the only sweep when the row clear fails', async () => {
+      mockClearRow.mockRejectedValue(new Error('db down'));
+      await pressImport();
+      await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_SMOKE_OK' })));
+      expect(mockDeleteOrphans).toHaveBeenCalledTimes(1);
+      expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBe('fast-light');
+    });
+
+    it('treats a clear that did not land (rowSaved false) like a failed clear: the sweep keeps the file', async () => {
+      mockRowSaved.value = false;
+      await pressImport();
+      await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_SMOKE_OK' })));
+      expect(mockDeleteOrphans).toHaveBeenCalledTimes(1);
+      expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBe('fast-light');
+    });
+
+    it('skips the pre-copy sweep when the row cannot be read', async () => {
+      mockReadRow.mockRejectedValue(new Error('db down'));
+      await pressImport();
+      await waitFor(() => expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'IMPORT_SMOKE_OK' })));
+      // No pre-copy sweep; the row then cleared, so only the post-clear keep-null sweep runs.
+      expect(mockDeleteOrphans).toHaveBeenCalledTimes(1);
+      expect(mockDeleteOrphans.mock.calls[0][0].keepModelId).toBeNull();
+      expect(mockClearRow).toHaveBeenCalled();
+    });
   });
 });

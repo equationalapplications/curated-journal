@@ -15,62 +15,138 @@ import {
   type ModelHubMachineEvents,
 } from '@/machines/modelHubMachine';
 import { checkNetworkGate } from '@/lib/networkGate';
-import {
-  startDownload,
-  resumeDownload,
-  pauseDownload,
-  verifyDownload,
-  deletePartialFile,
-} from '@/services/modelDownloadService';
+import { verifyDownload, deletePartialFile } from '@/services/modelDownloadService';
+import type { ModelDownloadController } from '@/services/modelDownloadController';
 import { runModelSmokeTest } from '@/lib/modelSmokeTest';
-import type {
-  createModelDownloadStateStore,
-  DownloadPauseStateRecord,
-  ModelDownloadStatus,
-} from '@/services/modelDownloadState';
+import { isBelowComfortableRam, currentDeviceMemory } from '@/lib/modelLoadParams';
+import type { DownloadPauseStateRecord, ModelDownloadStatus } from '@/services/modelDownloadState';
 import {
   setModelPath,
   setModelId,
   getModelPath,
   clearModelPath,
 } from '@/lib/entityStorage';
-import type { CuratedModelId } from '@/catalog/modelManifest';
-
-type Store = ReturnType<typeof createModelDownloadStateStore>;
+import { MODEL_CATALOG, type CuratedModelId } from '@/catalog/modelManifest';
+import { deleteOrphanedCuratedModelFiles } from '@/services/modelFiles';
 
 export type ModelHubRestoreState = {
   modelId: CuratedModelId;
-  status: Extract<ModelDownloadStatus, 'downloading' | 'paused'>;
+  status: Extract<ModelDownloadStatus, 'downloading' | 'paused' | 'smoke-testing' | 'smoke-failed'>;
+  pauseState: DownloadPauseStateRecord | null;
+  /** A transfer is running in this process: the hub attaches to it (H9). */
+  live?: boolean;
+  /** The file finished while no hub was open: the hub verifies it (H9b). */
+  finished?: boolean;
+};
+
+/** The saved row as the layout composes it from the controller's snapshot (the row omits the pause state). */
+export type RestoreSource = {
+  modelId: string | null;
+  status: ModelDownloadStatus;
   pauseState: DownloadPauseStateRecord | null;
 };
 
-export function createModelHubApi(store: Store): ModelHubApi {
+const RESTORABLE: ReadonlySet<string> = new Set(['downloading', 'paused', 'smoke-testing', 'smoke-failed']);
+
+/** Null unless the saved status is restorable AND its model is still in the catalog. */
+export function toRestoreState(
+  record: RestoreSource | null,
+  currentModelId: string | null = null,
+): ModelHubRestoreState | null {
+  if (!record || !record.modelId || !RESTORABLE.has(record.status)) return null;
+  if (!MODEL_CATALOG.some((m) => m.id === record.modelId)) return null;
+  // The identity is written only after the smoke test passes, and the marker
+  // is cleared after that. A `smoke-testing` row for the model that is already
+  // current means the app died between those two writes: the test passed, so
+  // there is nothing to restore (the caller clears the stale row).
+  if (record.status === 'smoke-testing' && record.modelId === currentModelId) return null;
   return {
+    modelId: record.modelId as CuratedModelId,
+    status: record.status as ModelHubRestoreState['status'],
+    pauseState: record.pauseState,
+  };
+}
+
+/**
+ * The saved row, but only when the store agrees with memory. A write or clear
+ * that did not land (`rowSaved: false`) leaves the stored row unknown — a
+ * failed clear can leave a `paused` row on disk that still owns a partial — so
+ * this rejects and every sweep that relies on it skips, as for an unreadable row.
+ */
+async function readSavedRow(downloads: ModelDownloadController) {
+  const row = await downloads.readRow();
+  if (!downloads.snapshot().rowSaved) throw new Error('download row not saved; stored row unknown');
+  return row;
+}
+
+export function createModelHubApi(downloads: ModelDownloadController): ModelHubApi {
+  return {
+    downloads,
     checkNetwork: () => checkNetworkGate(),
-    startDownload: async (model, onProgress) => {
-      const file = await startDownload(model, { onProgress });
-      return file !== null;
-    },
-    resumeDownload: async (pauseState, onProgress) => {
-      const file = await resumeDownload(pauseState, { onProgress });
-      return file !== null;
-    },
-    pauseDownload: () => pauseDownload(),
     verifyDownload: (model) => {
       const file = new File(Paths.document, model.filename);
       return verifyDownload(file, model);
     },
-    deletePartialFile: (filename) => deletePartialFile(filename),
+    // Best effort: the machine calls this from synchronous actions, where a
+    // throw would stop the hub actor and leave the screen with no way out.
+    deletePartialFile: (filename) => {
+      try {
+        deletePartialFile(filename);
+      } catch (cause) {
+        console.warn('[model-hub] could not delete model file', filename, cause);
+      }
+    },
     runSmokeTest: (model) => {
       const file = new File(Paths.document, model.filename);
-      return runModelSmokeTest({ modelPath: file.uri, llamaConfig: model.llamaConfig });
+      return runModelSmokeTest({
+        modelPath: file.uri,
+        llamaConfig: model.llamaConfig,
+        minComfortableRamBytes: model.minComfortableRamBytes,
+      });
     },
-    persistDownloadState: (record) => store.set(record),
-    clearDownloadState: () => store.clear(),
+    isLowMemoryFor: (model) =>
+      isBelowComfortableRam(model.minComfortableRamBytes, currentDeviceMemory().totalMemoryBytes),
+    deleteOrphanedModelFiles: async (keepModelId) => {
+      let currentModelPath: string | null;
+      try {
+        currentModelPath = await getModelPath();
+      } catch (cause) {
+        // An unknown current path must never risk deleting the working model's file.
+        console.warn('[model-hub] skipped orphan cleanup: current model path unknown', cause);
+        return;
+      }
+      // A surviving paused row owns a partial that a later Resume needs; the
+      // caller's keep id can be stale when its row clear failed. Only paused rows
+      // restore with resume data (a failed row is never restored), so only they
+      // spare their file. Unknown row: skip.
+      let rowModelId: CuratedModelId | null;
+      try {
+        const row = await readSavedRow(downloads);
+        rowModelId = row?.status === 'paused' ? ((row.modelId as CuratedModelId | null | undefined) ?? null) : null;
+      } catch (cause) {
+        console.warn('[model-hub] skipped orphan cleanup: download row unreadable', cause);
+        return;
+      }
+      deleteOrphanedCuratedModelFiles({ keepModelId, alsoKeepModelId: rowModelId, currentModelPath });
+    },
     setModelPath: async (model) => {
       const file = new File(Paths.document, model.filename);
+      const previousPath = await getModelPath();
       await setModelPath(file.uri);
-      await setModelId(model.id);
+      try {
+        await setModelId(model.id);
+      } catch (cause) {
+        // Never leave the path naming this model under another model's id:
+        // the next launch would load it with the wrong config, and re-picking
+        // it would retire (delete) the file that was just downloaded.
+        try {
+          if (previousPath) await setModelPath(previousPath);
+          else await clearModelPath();
+        } catch {
+          // Best effort; the original failure is what the user needs to see.
+        }
+        throw cause;
+      }
     },
     // Deliberately not wrapped in try/catch around the unlink: a rejection here
     // means the model file could not be removed, and the machine's
@@ -119,8 +195,12 @@ type ModelHubContextValue = {
   currentModelId: CuratedModelId | 'custom' | null;
   progress: { bytesWritten: number; totalBytes: number };
   error: { code: string; message: string } | null;
-  pausedReason: 'user' | 'background' | null;
+  pausedReason: 'user' | 'background' | 'restored' | 'strict' | null;
   displayName: string | null;
+  /** Drops the saved download row and any live transfer. `rowSaved` says whether the clear landed. */
+  abandonDownload: () => Promise<{ rowSaved: boolean }>;
+  /** The saved download row, or null (may reject when it was never loaded). */
+  readDownloadRow: () => Promise<{ modelId: string | null; status: ModelDownloadStatus } | null>;
 };
 
 const ModelHubContext = createContext<ModelHubContextValue | null>(null);
@@ -154,12 +234,14 @@ export function ModelHubProvider({
       modelId: restore.modelId,
       status: restore.status,
       pauseState: restore.pauseState,
+      live: restore.live,
+      finished: restore.finished,
     });
   }, [actor, restore]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'background' || nextState === 'inactive') {
+      if (nextState === 'background') {
         actor.send({ type: 'APP_BACKGROUND' });
       } else if (nextState === 'active') {
         actor.send({ type: 'APP_FOREGROUND' });
@@ -186,6 +268,8 @@ export function ModelHubProvider({
     error,
     pausedReason,
     displayName,
+    abandonDownload: () => api.downloads.abandon(),
+    readDownloadRow: () => readSavedRow(api.downloads),
   };
 
   return <ModelHubContext.Provider value={value}>{children}</ModelHubContext.Provider>;
