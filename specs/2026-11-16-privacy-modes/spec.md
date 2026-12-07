@@ -142,7 +142,7 @@ in full):
 
 (Sequencing: #125 and then #133 merge before this PR, and this PR's
 branch is based on #133. #133 merged on 2026-11-30 as 9.4.0 (after
-#131 took 9.3.0). This PR carries 9.4.1 while it holds the spec alone, and takes the next MINOR when the
+#131 took 9.3.0); `main` reached 10.0.0 on 2026-12-06 (#136). This PR carries 10.0.1 while it holds the spec alone, and takes the next MINOR when the
 Step 2 implementation lands in it (Version cost). If `main` has moved
 past either number by then, the bump is redone against `main`.
 `main` is now `0b31c74` (9.2.2, #114). PR #120 (issue #118) is on it
@@ -2129,12 +2129,12 @@ that change. The coverage test scans `src/` only and cannot see inside
 
 ## Version cost
 
-**Step 2: expected MINOR** (the next MINOR on the 9.x island after
-#133's 9.4.0: 9.5.0, or the next free MINOR on `main` when it lands),
-shipped over the air to installed 9.x binaries. Because Step 2 lands
+**Step 2: expected MINOR** (the next MINOR on the 10.x island after
+#136's 10.0.0: 10.1.0, or the next free MINOR on `main` when it lands),
+shipped over the air to installed 10.x binaries. Because Step 2 lands
 in this same pull request, the pull request's version bump becomes
 that MINOR when the implementation lands; until then it carries a
-PATCH for the spec alone, 9.4.1 on top of #133's 9.4.0. Check `origin/main`'s
+PATCH for the spec alone, 10.0.1 on top of #136's 10.0.0. Check `origin/main`'s
 version when un-drafting. Step 2 is JS/TS only:
 
 - the mode module, with its status accessor (R4), and its storage
@@ -2165,9 +2165,9 @@ version when un-drafting. Step 2 is JS/TS only:
 - the `docs/VERSIONING.md` edit that adds the IPA `Info.plist` artifact
   check (Verification, below) to the release-train steps;
 - `sessionType: 'foreground'` on the two download calls (R10b, owner
-  OQ-7): an option of an API that is already in the binaries (the 9.x
+  OQ-7): an option of an API that is already in the binaries (the 10.x
   lockfile pins expo-file-system 58.0.13, checked at `009fa61`,
-  `94296e7` and `748e11e`).
+  `94296e7`, `748e11e` and `ff6711a`).
 
 It adds no native module, no `app.json` plugin and no permission. The
 native half of "strict from launch" that already exists, the
