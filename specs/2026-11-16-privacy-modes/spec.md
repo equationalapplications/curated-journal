@@ -1,6 +1,11 @@
 # Spec: privacy modes — strict privacy and Standard, the default mode
 
-**Status: Draft** — first written 2026-11-16; amended the same day
+**Status: Reviewed** — owner approved the spec on 2026-12-18 with five
+fixes applied in one commit (R10i settles the kept-download question
+from `snapshot()` first; sequencing and engine-survey lines refreshed
+to `main` at 10.0.0 and engine 9.23.1, R17 dist check re-run; R8's
+mode-save write bounded at 10 s; #133's version stamps corrected to
+9.4.0). First written 2026-11-16; amended the same day
 (owner answers OQ-1 through OQ-8, then review findings applied); owner
 ruling 2026-11-21 applied (note links never open in either mode).
 The text as it stood before the shrink converged in Opus review on
@@ -11,8 +16,8 @@ pre-check, and Cancel on R10g's warning starts nothing (R8, R10g;
 Resolved questions). The
 shrunk text converged in review on 2026-11-27 (Sonnet-high, then
 Opus-high), and the owner answered the last open questions on
-2026-11-30. It stays Draft until the owner approves it. ROADMAP Step 1
-(BINDING).
+2026-11-30. The owner approved the spec on 2026-12-18 (status above).
+ROADMAP Step 1 (BINDING).
 
 How this spec moves (INTENT "How changes are made", item 1, followed
 literally — owner ruling 2026-11-16; AGENTS.md lifecycle):
@@ -31,7 +36,7 @@ literally — owner ruling 2026-11-16; AGENTS.md lifecycle):
   onto #133, five were settled by the owner's rulings of 2026-11-27
   and the last three (2, 5 and 7) on 2026-11-30; the two raised
   earlier in review were answered on 2026-11-21 (Resolved questions).
-  Step 2 waits on the owner's approval of this spec.
+  Step 2 waits on nothing; the owner approved this spec on 2026-12-18.
 
 How to read it: what PR #125 and PR #133 already do is described once,
 in **Baseline** (items BL1–BL11 for #125, DC1–DC8 for #133). Every
@@ -145,22 +150,19 @@ branch is based on #133. #133 merged on 2026-11-30 as 9.4.0 (after
 #131 took 9.3.0); `main` reached 10.0.0 on 2026-12-06 (#136). This PR carries 10.0.1 while it holds the spec alone, and takes the next MINOR when the
 Step 2 implementation lands in it (Version cost). If `main` has moved
 past either number by then, the bump is redone against `main`.
-`main` is now `0b31c74` (9.2.2, #114). PR #120 (issue #118) is on it
-(`cffaf66`, 9.2.1). `main` must
-be merged into this branch (never a rebase) before the Step 2
-implementation starts. R6's link handler
-goes into #120's `src/components/NoteMarkdown.tsx`, and Verification
-relies on its `markdownRules` and its lint rules. None of the three is
-on this branch yet (checked 2026-11-27: the branch is #133 at
-`8f43359` plus this spec and the version stamps). The spec alone does
-not need #120.)
+`main` must be merged into this branch (never a rebase) before the
+Step 2 implementation starts; the branch merged `main` at `a742b76`
+(10.0.0, the dependency bumps #144–#151) with `--no-ff` on
+2026-12-18, checked that day: PR #120 (issue #118) is on `main`, so
+R6's link handler goes into #120's `src/components/NoteMarkdown.tsx`,
+and Verification relies on its `markdownRules` and its lint rules —
+all three are on the branch now. The spec alone does not need #120.)
 
 ## INTENT check
 
 Checked against INTENT.md (static since 2026-11-04) and ROADMAP v1.2.
 No requirement here contradicts INTENT on intent. The check found nine
-tensions. INTENT wins each one, or the owner has ruled on it, or (item
-6) the reading waits on the owner:
+tensions. INTENT wins each one, or the owner has ruled on it:
 
 1. **Status lines.** ROADMAP Step 2 says rule 9's and rule 11's status
    lines change in the Step 2 pull request. INTENT.md has been static
@@ -211,17 +213,18 @@ tensions. INTENT wins each one, or the owner has ruled on it, or (item
    downloads run in a foreground session. That changes how a Standard
    download behaves on iOS while the app is suspended, and the owner
    accepted that cost.
-6. **Copies outside the database (INTENT PR #129, open).** PR #129,
-   which waits on the owner, appends to rule 13: "Any out-of-file copy
-   this app creates is named in this file with its retention. OKF
-   exports the user takes are the user's own files; the app keeps no
-   other copy of the journal outside its database." It renumbers
-   nothing. This spec reads that paragraph as being about copies of the
-   journal. Model files, partial downloads, resume data and the iOS
-   `URLSession` temporary file are not copies of the journal, so they
-   are outside it. OKF exports stay files the user hands to a picker or
-   share sheet. This reading depends on #129 merging as written, and the
-   owner can confirm or overrule it when ruling on #129.
+6. **Copies outside the database (INTENT PR #129, settled
+   2026-11-30).** PR #129 merged as written on 2026-11-30 (now INTENT
+   rule 15, "No stray copies of the journal"): "Any out-of-file copy
+   of the journal this app creates is named here, by kind, with its
+   retention. OKF exports the user takes are the user's own files; the
+   app keeps no other copy of the journal outside its database." It
+   renumbers nothing. This spec reads that paragraph as being about
+   copies of the journal. Model files, partial downloads, resume data
+   and the iOS `URLSession` temporary file are not copies of the
+   journal, so they are outside it. OKF exports stay files the user
+   hands to a picker or share sheet. The merged text keeps "of the
+   journal", which settles this reading.
 7. **The share sheet carries text, not a file.** Rule 11's share-sheet
    exception names files. This spec reads it as covering a text
    hand-off (a link address). That reading follows from the owner
@@ -309,13 +312,15 @@ survey them again:
   it; that is the picker acting on the user's choice, under the same
   exception.
 - The wiki engine. `main` runs `@equationalapplications/core-llm-wiki`
-  and `expo-llm-wiki` 9.2.0 since PR #116 (8.4.0 before). The shipped
-  `dist` code of all four engine packages (`core-llm-wiki`,
+  and `@equationalapplications/expo-llm-wiki` 9.23.1 since PR #150
+  (9.23.0 from #148, 9.2.0 from #116 before that, 8.4.0 before that).
+  The shipped `dist` code of all four engine packages (`core-llm-wiki`,
   `expo-llm-wiki`, `core-okf`, `react-llm-wiki`) has no `fetch`,
-  `XMLHttpRequest`, `WebSocket`, `EventSource` or `sendBeacon`, in
-  9.2.0 (the published npm tarballs of the versions `main` now pins)
-  and in 8.4.0, checked 2026-11-16. The one web address in it is in a
-  code comment. `llama.rn` loads a local file.
+  `XMLHttpRequest`, `WebSocket`, `EventSource` or `sendBeacon`, re-run
+  per R17 on the engine bump, in 9.23.1 (the published npm tarballs of
+  the versions `main` now pins, checked 2026-12-18), in 9.2.0 and in
+  8.4.0. The only web addresses in it are `sqlite.org` result-code
+  references in comments. `llama.rn` loads a local file.
 - Development only: `expo-dev-client` and Metro. Development builds
   talk to the developer's bundler. Release builds do not. On iOS,
   `expo-dev-launcher` 58.0.17's config plugin adds `_expo._tcp` to
@@ -475,7 +480,7 @@ data) and #132 are closed by #133 (DC3).
 
 **What PR #133 adds, which Step 2 calls and does not re-specify.**
 PR #133 (spec `specs/2026-11-21-model-download-controller/spec.md`,
-status Implemented, 9.3.0) merges before this PR. Its spec is the
+status Implemented, 9.4.0) merges before this PR. Its spec is the
 authority for everything in this list; an H, I, D, T or OQ id below is
 that spec's.
 
@@ -1271,8 +1276,10 @@ refused its download. So, for R8 and R9 alike:
     one path every screen event takes. The Import row also pushes a
     route, and the back row and the card act without `send`, so each
     of the three needs the hold itself. The hold is asked again
-    after a wait. R10i's two confirmations read the saved row before
-    they show (`readDownloadRow()`, a queued read), and R7's control
+    after a wait. R10i's two confirmations settle the question from
+    the controller's `snapshot()` first when it holds a download, and
+    otherwise read the saved row before they show
+    (`readDownloadRow()`, a queued read; R10i), and R7's control
     stays active in `selecting` meanwhile, so a switch can start
     between the tap and the read's answer. When the read answers, the
     handler asks again whether a switch is running. If one is, it
@@ -1305,11 +1312,17 @@ refused its download. So, for R8 and R9 alike:
   arrives, and only the call's result goes through the controller's
   queue (#133, "Public API"). So the flow does not await it, in R8's
   `finally` or in R9's backstop. A step that throws does not keep the
-  sheet up either ("When a step throws", below). Two waits have
-  no bound: the user's own time on a confirmation, a warning or a
-  message, and the mode save, which is one `expo-secure-store` call.
-  The app already depends on that store answering to leave its
-  loading phase (R3).
+  sheet up either ("When a step throws", below). The user's own time
+  on a confirmation, a warning or a message has no bound. The mode
+  save — the one `expo-secure-store` write of the switch — is bounded
+  at 10 s like the sweep's four waits: the write has no time limit of
+  its own, the sheet is undismissable (OQ 7), and a hang would hold
+  the sheet and the hub until the app is restarted. No settle in that
+  time counts as a failed save: in R8 step 3 the switch ends
+  `unsaved`, with R9's save-failure message and R7's not-saved line
+  under Strict privacy (`strict` stays on in memory, so nothing the
+  mode forbids opens); in R9 the mode stays `strict` in memory with
+  the same message. The user is never locked out of the journal.
 
 On Turn on, in this order. R8's `try` encloses steps 1 to 6 (the strict sweep is step 6). It is one `try`, and its
 `finally` calls `releaseStrictStop()` on **every** exit: success, a
@@ -1961,10 +1974,22 @@ A `failed` row shows neither confirmation. The hub never restores a
 `failed` row, so it is not a kept download. Its partial is dead: `record('failed')` clears `pauseFailed`, so it is not a held pause-failed record, and the spare predicate (R8) spares its file only if it is complete or installed. A held pause-failed record that carries resume data, whose row is `downloading` or `paused`, is still spared by rule (b).
 After `LEAVE_FAILED` (M11) the machine still holds its `modelId` and
 pause state for the session; picking another model, or a successful
-import, clears them without asking. If `readDownloadRow()` rejects,
-neither confirmation shows and the tap goes on as it does today. A
-mounted hub cannot reach that case: its layout's `load()` succeeded
-first, and after that the read cannot fail.
+import, clears them without asking.
+
+The two confirmations settle "is there a kept download?" from the
+controller's `snapshot()` first (review, 2026-12-18). If the
+controller holds a download in memory — a live or paused transfer, or
+a held pause-failed record (BL9) — a confirmation shows from that
+snapshot, without a read. The controller's memory settles the
+question even when the row's last write did not land
+(`snapshot().rowSaved` false; `readDownloadRow()` rejects then, BL9),
+so the read must not decide this: falling through on a rejected read
+while a download is held would silently abandon it. Only when no held
+record settles the question do the confirmations read the saved row
+(`readDownloadRow()`, a queued read) as before. If that read rejects,
+neither confirmation shows and the tap goes on as it does today: with
+nothing held in memory there is no kept download to abandon, and BL9
+already skips the sweeps on the same unreadable state.
 
 **j. A paused row with no resume data is checked first** (review,
 2026-11-16; M7). In either mode, when the hub restores a `paused` row
@@ -2048,8 +2073,9 @@ would leave the user with no model and no way to download one.
 
 **A pick that outlasts a switch.** The refusal is asked at every step
 of a pick, not only at the first tap: at the tap on the model, at
-Continue on the low-memory card, when R10i's read of the saved row
-answers (before its confirmation opens), at Choose anyway (R10i) and
+Continue on the low-memory card, when R10i's kept-download settlement
+answers (from `snapshot()` or the saved-row read, before its
+confirmation opens), at Choose anyway (R10i) and
 at Replace. The card is part of the list, not a sheet, and R7's control
 stays active beside it in `selecting`. So a pick begun in Standard
 can still be waiting on its card when strict privacy turns on. If the
@@ -2182,7 +2208,7 @@ Four changes ship on their own:
   (Sequencing): it adds the `NoteMarkdown.tsx` wrapper that R6's link
   handler goes into.
 - **#124, PATCH, now** (PR #125): the Baseline. JS only.
-- **#133, MINOR (9.3.0), before this pull request:** the download
+- **#133, MINOR (9.4.0), before this pull request:** the download
   controller (Baseline, DC1–DC8). JS only. This pull request's branch
   is based on it.
 - **#119, MAJOR, on the release train.** `expo-iap`'s StoreKit
@@ -2283,8 +2309,9 @@ must pass):
 
   Those mocked hub contexts predate the fields Step 2 adds, and the
   screens must work without them. A missing `pauseState` (M13) reads
-  as none. `readDownloadRow()` (R10i) is called only at the tap that
-  needs it, never when a screen mounts, so a suite that taps neither
+  as none. `snapshot()` and `readDownloadRow()` (R10i) are consulted
+  only at the tap that needs them, never when a screen mounts, so a
+  suite that taps neither
   a model nor the Import row needs no mock for it.
   `modelHubRamWarning.test.tsx` does tap models, so its mocked
   context gains a `readDownloadRow` that resolves null. That is a
@@ -2430,7 +2457,10 @@ must pass):
     that throws stops neither the other subscribers from hearing a
     change nor the set function from saving. A save that
     fails leaves `read-failed` as it is, and a failed R9 save leaves
-    the status as it was;
+    the status as it was; from `read-failed`, choosing Standard with
+    the first save failing and Try again succeeding ends with
+    `'default'` stored and applied, status `saved`, and R8's
+    `finally` having called `releaseStrictStop()`;
   - the exported download-gate adapter (R4) refuses, with its fixed
     reason, before the load and in strict, and allows in Standard.
 - Download controller and model hub, Step 2 cases
@@ -2532,7 +2562,11 @@ must pass):
       answering in the sweep, 10 s later the sweep has deleted no
       file, and the switch ends with the mode strict and saved. The
       same with a hanging `smokeTestSettled()`, `load()` and
-      `getModelId()`, one case each.
+      `getModelId()`, one case each. With the R8 step-3 mode-save
+      write hanging, 10 s later the switch ends `unsaved` with R9's
+      save-failure message and the mode strict in memory; the same
+      bound on R9's save leaves the mode strict in memory with the
+      same message.
   - **One transfer (R10b).** Start and resume pass `sessionType:
     'foreground'`. Reopening the hub on a running transfer is #133's
     T-H6 (attach), kept green.
@@ -2661,8 +2695,11 @@ must pass):
     Cancel sends no event and leaves the row; Choose anyway sends it.
     Picking A shows no such confirmation. With a `failed` row for A
     (after `LEAVE_FAILED`), picking B shows none either. When
-    `readDownloadRow()` rejects, neither this confirmation nor the
-    import one shows, and the tap goes on as today. On a device where
+    `readDownloadRow()` rejects with nothing held in the controller's
+    memory, neither this confirmation nor the import one shows, and
+    the tap goes on as today; with a download held in memory
+    (`snapshot()`) and the read rejecting, the confirmation still
+    shows, from the snapshot. On a device where
     B gets the low-memory warning, in Standard the card shows first,
     then this confirmation, then "Replace model". In strict, picking B
     shows only the downloads-off alert: no low-memory warning card, no
