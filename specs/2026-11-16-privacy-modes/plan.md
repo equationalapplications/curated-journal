@@ -24,10 +24,15 @@ contradicted):**
   loaded mode; second call never re-reads the store.
 - Set: `setPrivacyMode(mode, order)` with
   `order: 'apply-then-save' | 'save-then-apply'` (R8 steps 2–3, R9),
-  serialized one call at a time; `retryPrivacyModeSave()` — save-only,
-  no apply (Try again, and the R7 re-save tap on a selected Strict
-  privacy choice). Status transitions per R4; subscribers fire on mode
-  and status changes.
+  serialized one call at a time; `retryPrivacyModeSave()` — re-runs the
+  pending save with no apply. Save-only is correct for R8 step 3's Try
+  again and R7's re-save tap on a selected Strict privacy choice (the
+  mode is already applied there and steps 4–6 already ran). **R9's Try
+  again is different**: a successful retry save is followed by the
+  apply and the `releaseStrictStop()` backstop, per "When a save
+  fails" — the switch flow's R9 retry handler does that; the helper
+  itself never applies. Status transitions per R4; subscribers fire on
+  mode and status changes.
 - New gates in `privacyMode.ts`: `canDownloadModels()` (paths 1–2),
   `canCheckForUpdates()` (path 3).
 - Controller gate adapter: `strictDownloadGate` exported from
@@ -105,8 +110,12 @@ contradicted):**
    Standard). Every R4 bullet gets its test.
 2. **Gate call sites**: `updateCheck.ts` asks `canCheckForUpdates()`
    before the check and again before the fetch (step 5 stop);
-   `tipJarStore.ts` at the five R4 points and gains the close the flow
-   calls at R8 step 4. Tests: `updateCheck.test.ts`,
+   `tipJarStore.ts` at the **six** R4 points — start of `openTipJar`,
+   before `requestPurchase`, after `initConnection` before
+   `fetchProducts`, before `recoverUnfinished` (both call sites), in
+   `recoverUnfinished` before `getAvailablePurchases`, and in
+   `handlePurchase` before `finishTransaction` — plus the close the
+   flow calls at R8 step 4. Tests: `updateCheck.test.ts`,
    `updateCheckRow.test.tsx`, `tipJarStore.test.ts`,
    `tipJarSection.test.tsx` (session closes when strict turns on; stops
    after `initConnection`; `getAvailablePurchases`/`finishTransaction`
@@ -115,17 +124,28 @@ contradicted):**
    both `DownloadTask` constructions pass `sessionType:
    'foreground'`. New singleton suite (the only one that calls the real
    getter): refused before load and in strict with no task; Standard
-   creates one. P1/P2 pins' owning task for R10b.
+   creates one. This task owns the P1 pin (the R10b test asserts
+   `'foreground'` reaches both constructions).
 4. **`alsoKeepModelIds`** (`src/services/modelFiles.ts`):
    `alsoKeepModelIds?: readonly CuratedModelId[]`; `modelFiles.test.ts`
    cases per P2. The hub's caller is unchanged.
 5. **Hub machine rows** (`src/machines/modelHubMachine.ts`,
-   `useModelHub.tsx`): M6, M7 (`checkingPaused`), M8, M10, M11, M13,
-   M14, M15; `strictGuard` on `ModelHubApi` + `createModelHubApi`
-   supplies it. Machine tests per each row's Test cell (M7 replaces the
-   one Baseline-named test; every strict pause asserts
-   `pausedReason: 'strict'`). `useModelHub.test.ts`: the guard says
-   strict before load and in strict, not strict in Standard.
+   `useModelHub.tsx`): code for M6, M7 (`checkingPaused`), M8, M10,
+   M11, M13, M14, M15; **plus the tests of M1 and M4a** (their code is
+   #133's; Step 2 adds the caller/gate and the test each row's Test
+   cell pins: M1 — Turn on from the hub on a held `paused` record
+   reports `kept`, reason becomes `strict`, no `pauseAsync`, no
+   `DownloadTask`; the synthetic `background` seed's later
+   `APP_FOREGROUND` stays `paused` and creates no task, which is also
+   the R10d test; M4a — with the exported gate adapter on
+   `makeHubApi({ gate })` and the mode strict, refused start and resume
+   end `paused` reason `strict` with no task and no `downloading` row
+   write; after stepping out `APP_FOREGROUND` starts nothing and Resume
+   goes through the network check); `strictGuard` on `ModelHubApi` +
+   `createModelHubApi` supplies it. Machine tests per each row's Test
+   cell (M7 replaces the one Baseline-named test; every strict pause
+   asserts `pausedReason: 'strict'`). `useModelHub.test.ts`: the guard
+   says strict before load and in strict, not strict in Standard.
 6. **Confirm sheet** (`src/components/ui/confirm-sheet.tsx`):
    `selectable` on `Options`, `keepOpen` on `ConfirmButton`, and content
    changes keep the sheet mounted. Structural tests by testID.
