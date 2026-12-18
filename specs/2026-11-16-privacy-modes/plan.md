@@ -3,8 +3,14 @@
 Spec: `spec.md` in this folder (binding). Each task: test first, then code.
 JS/TS only — no native module, no `app.json` plugin, no permission
 (Version cost). Version becomes the next MINOR when the implementation
-lands (10.1.0 unless `main` moved past it; check `origin/main` when
-un-drafting); until then the PR carries 10.0.1.
+lands: the next free MINOR **above `origin/main`** — verified
+2026-12-18 that `origin/main` @ `a742b76` carries 10.0.0 in
+`package.json` and `app.json` (its seven dep PRs bumped no versions),
+so the branch's 10.0.1 is ahead, not behind — i.e. `10.1.0` unless
+`main` has taken a MINOR by then. The bump touches `app.json`,
+`package.json` root, `package-lock.json` root, and the PR title/body
+together; re-check `origin/main` when un-drafting. Until the
+implementation lands the PR carries 10.0.1.
 
 **Names the spec left to the plan (fixed here; the spec may not be
 contradicted):**
@@ -182,7 +188,9 @@ contradicted):**
 14. **Policy, VERSIONING, finish**: `docs/privacy/index.html` per R15;
     the VERSIONING.md artifact check (`plutil` IPA Info.plist — no
     `NSBonjourServices`/`NSLocalNetworkUsageDescription`) next to the
-    `EXUpdatesCheckOnLaunch` check; version bump to the MINOR; typecheck
+    `EXUpdatesCheckOnLaunch` check; version bump to the next free MINOR
+    above `origin/main` (header note; `app.json`, `package.json` and
+    `package-lock.json` roots, plus the PR title/body); typecheck
     + lint + full jest green; spec status `Implemented` with on-device
     checks unchecked; cleanup commit deletes this file and `LEDGER.md`.
     `gh pr ready` and merge wait for the owner's word.
